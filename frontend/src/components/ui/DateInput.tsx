@@ -32,7 +32,8 @@ function parseDate(s: string | undefined): Date | undefined {
 const HOLIDAY_TTL = 60_000;
 const holidayCache = new Map<number, { at: number; p: Promise<Record<string, string>> }>();
 
-function holidaysOf(year: number): Promise<Record<string, string>> {
+// 거래내역의 달력 보기도 같은 기억을 쓴다.
+export function holidaysOf(year: number): Promise<Record<string, string>> {
   const hit = holidayCache.get(year);
   if (hit && Date.now() - hit.at < HOLIDAY_TTL) return hit.p;
   const p = GetHolidays(year)

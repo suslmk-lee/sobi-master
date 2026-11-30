@@ -40,7 +40,10 @@ import SubscribeModal from "../SubscribeModal";
 import MonthPicker from "../MonthPicker";
 import PmChip from "../PmChip";
 import { TableSkeleton } from "../Skeleton";
-import { CheckCircle2, Download, Pencil, PiggyBank, Plus, PlusCircle, Receipt, Repeat, RotateCcw, Search, Ticket, TrainFront, Trash2, Undo2, Users, Wand2, X } from "lucide-react";
+import { CalendarDays, CheckCircle2, Download, List, Pencil, PiggyBank, Plus, PlusCircle, Receipt, Repeat, RotateCcw, Search, Ticket, TrainFront, Trash2, Undo2, Users, Wand2, X } from "lucide-react";
+import { DayPanel, TxCalendar } from "../TxCalendar";
+
+const VIEW_KEY = "sobi.tx.view";
 import { BasketSpendModal } from "./BasketsPage";
 import Portal from "../components/ui/Portal";
 import IconTile from "../components/ui/IconTile";
@@ -48,7 +51,7 @@ import DateInput from "../components/ui/DateInput";
 import InstallmentFields, { EMPTY_INSTALLMENT, installmentApplies, installmentValues } from "../InstallmentFields";
 
 const EMPTY_FORM = {
-  date: today(),
+  date: "", // 폼을 열 때 오늘(또는 달력에서 고른 날)로 채운다
   direction: "expense",
   amount: "",
   merchant: "",
@@ -62,8 +65,18 @@ const EMPTY_FORM = {
 // 수동 등록 폼: 현금 지출, 회비, 경조사처럼 내역서에 안 잡히는 거래를 직접 입력한다.
 // 수동 등록 팝업. 금액만 바꿔 연달아 넣는 경우가 많아 등록 후에도 닫지 않고 금액만 비운다.
 // 닫기: Esc · 바깥 클릭 · X (자동완성 목록이 떠 있을 때 Esc 는 목록만 닫는다)
-function ManualForm({ refs, onAdded, onClose }: { refs: Refs; onAdded: () => void; onClose: () => void }) {
-  const [f, setF] = useState({ ...EMPTY_FORM });
+function ManualForm({
+  refs,
+  initialDate,
+  onAdded,
+  onClose,
+}: {
+  refs: Refs;
+  initialDate?: string; // 달력에서 날짜를 골라 열면 그 날
+  onAdded: () => void;
+  onClose: () => void;
+}) {
+  const [f, setF] = useState({ ...EMPTY_FORM, date: initialDate || today() });
   const [inst, setInst] = useState(EMPTY_INSTALLMENT);
   const instOn = installmentApplies(refs, f.direction, f.paymentMethodId);
   const [err, setErr] = useState("");
@@ -463,9 +476,38 @@ export default function Transactions({
   // 삭제 등 되돌리기 어려운 동작 앞의 확인 모달
   const [confirm, confirmUI] = useConfirm();
   const [loading, setLoading] = useState(true);
-  // 수동 등록 팝업
+  // 수동 등록 팝업 (addDate: 달력에서 날짜를 골라 열었으면 그 날)
   const [adding, setAdding] = useState(false);
+  const [addDate, setAddDate] = useState<string | undefined>(undefined);
   const closeAdding = useCallback(() => setAdding(false), []);
+  const openAdding = (date?: string) => {
+    setAddDate(date);
+    setAdding(true);
+  };
+
+  // 보기: 목록 | 달력 (마지막으로 고른 것을 기억한다)
+  const [view, setViewState] = useState<"list" | "calendar">(() => {
+    try {
+      return localStorage.getItem(VIEW_KEY) === "calendar" ? "calendar" : "list";
+    } catch {
+      return "list";
+    }
+  });
+  const setView = (v: "list" | "calendar") => {
+    setViewState(v);
+    try {
+      localStorage.setItem(VIEW_KEY, v);
+    } catch {
+      // 기억하지 못해도 이번에는 바뀐 보기로 쓴다
+    }
+  };
+  // 달력에서 고른 날. 달을 바꾸면 그 달이 이번 달이면 오늘, 아니면 비워 둔다.
+  const todayStr = today();
+  const [selDay, setSelDay] = useState<string | null>(null);
+  useEffect(() => {
+    setSelDay(todayStr.startsWith(month) ? todayStr : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [month]);
   const [editTx, setEditTx] = useState<store.Transaction | null>(null);
   // 정기결제로 등록할 거래 id (모달이 열려 있을 때만 값이 있다)
   const [subTxId, setSubTxId] = useState<number | null>(null);
@@ -666,19 +708,39 @@ export default function Transactions({
             <p className="label-mono num">{loading && txs.length === 0 ? "불러오는 중…" : `${txs.length} items`}</p>
           </div>
         </div>
-        <button type="button" className="btn-primary shrink-0" onClick={() => setAdding(true)}>
+        <button type="button" className="btn-primary shrink-0" onClick={() => openAdding()}>
           <Plus className="h-4 w-4" />
           거래 등록
         </button>
       </div>
 
-      {adding && <ManualForm refs={refs} onAdded={load} onClose={closeAdding} />}
+      {adding && <ManualForm refs={refs} initialDate={addDate} onAdded={load} onClose={closeAdding} />}
       {confirmUI}
 
       {/* 날짜 한 줄, 나머지 조건 한 줄로 나눠 어중간한 줄바꿈을 없앤다 */}
       <div className="surface mb-4 space-y-3 p-4">
         <div className="flex flex-wrap items-center gap-3">
           <MonthPicker value={month} onChange={setMonth} />
+          <div className="glass-pill inline-flex p-1" role="group" aria-label="보기">
+            <button
+              type="button"
+              aria-pressed={view === "list"}
+              className={`pill-item inline-flex items-center gap-1.5 ${view === "list" ? "pill-item-active" : ""}`}
+              onClick={() => setView("list")}
+            >
+              <List className="h-3.5 w-3.5" />
+              목록
+            </button>
+            <button
+              type="button"
+              aria-pressed={view === "calendar"}
+              className={`pill-item inline-flex items-center gap-1.5 ${view === "calendar" ? "pill-item-active" : ""}`}
+              onClick={() => setView("calendar")}
+            >
+              <CalendarDays className="h-3.5 w-3.5" />
+              달력
+            </button>
+          </div>
           <div className="glass-pill inline-flex p-1">
             <button
               type="button"
@@ -779,7 +841,18 @@ export default function Transactions({
         </div>
       )}
 
-      {selected.size > 0 && (
+      {view === "calendar" && (
+        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
+          <div className="surface p-4">
+            <TxCalendar month={month} txs={txs} selected={selDay} today={todayStr} onSelect={setSelDay} />
+          </div>
+          <div className="surface p-4 lg:sticky lg:top-4">
+            <DayPanel date={selDay} txs={txs} onAdd={openAdding} onEdit={setEditTx} onDelete={remove} />
+          </div>
+        </div>
+      )}
+
+      {view === "list" && selected.size > 0 && (
         <div className="surface mb-3 flex flex-wrap items-center gap-3 p-3.5">
           <span className="text-sm text-zinc-300">
             <strong className="num text-mint-300">{selected.size}건</strong> 선택됨
@@ -827,6 +900,7 @@ export default function Transactions({
         </div>
       )}
 
+      {view === "list" && (
       <div className="surface overflow-x-auto">
         <table className="w-full text-sm text-zinc-200">
           <thead>
@@ -1008,6 +1082,7 @@ export default function Transactions({
           </tbody>
         </table>
       </div>
+      )}
 
       {editTx && (
         <EditModal
