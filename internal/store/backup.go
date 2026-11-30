@@ -112,7 +112,12 @@ CREATE TABLE subscriptions (
 	kind              TEXT NOT NULL DEFAULT '',
 	paid_through      TEXT NOT NULL DEFAULT '',
 	paid_through_at   TEXT NOT NULL DEFAULT '',
-	paid_through_tx   INTEGER NOT NULL DEFAULT 0
+	paid_through_tx   INTEGER NOT NULL DEFAULT 0,
+	commute_fare      INTEGER NOT NULL DEFAULT 0,
+	commute_trips     INTEGER NOT NULL DEFAULT 2,
+	commute_weekdays  TEXT NOT NULL DEFAULT '',
+	refund_rate_bp    INTEGER NOT NULL DEFAULT 0,
+	refund_base       INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE subscription_posts (
 	subscription_id INTEGER NOT NULL,
@@ -176,6 +181,12 @@ CREATE TABLE transit_months (
 	transaction_id  INTEGER,
 	updated_at      TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (subscription_id, ym)
+);
+CREATE TABLE transit_commute_days (
+	subscription_id INTEGER NOT NULL,
+	date            TEXT NOT NULL,
+	commute         INTEGER NOT NULL,
+	PRIMARY KEY (subscription_id, date)
 );
 CREATE TABLE baskets (
 	id                INTEGER PRIMARY KEY,
@@ -405,26 +416,30 @@ func (s *Store) BackupToSQLite(path string) (map[string]int, error) {
 			        start_ym, end_ym, next_amount, next_amount_ym,
 			        category_id, member_id, payment_method_id, memo, active, auto_post, auto_since,
 			        day_rule, week_nth, weekday, holiday_rule,
-			        kind, paid_through, paid_through_at, paid_through_tx FROM subscriptions`,
+			        kind, paid_through, paid_through_at, paid_through_tx,
+			        commute_fare, commute_trips, commute_weekdays, refund_rate_bp, refund_base FROM subscriptions`,
 			`INSERT INTO subscriptions(id, name, merchant, amount, cycle, billing_day, billing_month,
 			        start_ym, end_ym, next_amount, next_amount_ym,
 			        category_id, member_id, payment_method_id, memo, active, auto_post, auto_since,
 			        day_rule, week_nth, weekday, holiday_rule,
-			        kind, paid_through, paid_through_at, paid_through_tx)
-			 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			        kind, paid_through, paid_through_at, paid_through_tx,
+			        commute_fare, commute_trips, commute_weekdays, refund_rate_bp, refund_base)
+			 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			func(r *sql.Rows) ([]interface{}, error) {
-				var id, amount, next, paidTx int64
-				var day, bmonth, active, autoPost, weekNth, weekday int
+				var id, amount, next, paidTx, cFare, rBase int64
+				var day, bmonth, active, autoPost, weekNth, weekday, cTrips, rRate int
 				var name, merchant, cycle, startYM, endYM, nextYM, memo, autoSince, dayRule, holidayRule string
-				var kind, paidThrough, paidAt string
+				var kind, paidThrough, paidAt, cDays string
 				var cid, mid, pid sql.NullInt64
 				e := r.Scan(&id, &name, &merchant, &amount, &cycle, &day, &bmonth,
 					&startYM, &endYM, &next, &nextYM, &cid, &mid, &pid, &memo, &active, &autoPost, &autoSince,
-					&dayRule, &weekNth, &weekday, &holidayRule, &kind, &paidThrough, &paidAt, &paidTx)
+					&dayRule, &weekNth, &weekday, &holidayRule, &kind, &paidThrough, &paidAt, &paidTx,
+					&cFare, &cTrips, &cDays, &rRate, &rBase)
 				return []interface{}{id, name, merchant, amount, cycle, day, bmonth,
 					startYM, endYM, next, nextYM,
 					nullable(cid), nullable(mid), nullable(pid), memo, active, autoPost, autoSince,
-					dayRule, weekNth, weekday, holidayRule, kind, paidThrough, paidAt, paidTx}, e
+					dayRule, weekNth, weekday, holidayRule, kind, paidThrough, paidAt, paidTx,
+					cFare, cTrips, cDays, rRate, rBase}, e
 			}),
 		// 자동 등록 기록이 빠지면 복원 후 같은 달 거래가 다시 만들어진다
 		copy("subscription_posts",
@@ -522,6 +537,16 @@ func (s *Store) BackupToSQLite(path string) (map[string]int, error) {
 				var tid sql.NullInt64
 				e := r.Scan(&sid, &ym, &date, &fare, &refund, &est, &tid, &at)
 				return []interface{}{sid, ym, date, fare, refund, est, nullable(tid), at}, e
+			}),
+		copy("transit_commute_days",
+			`SELECT subscription_id, date, commute FROM transit_commute_days`,
+			`INSERT INTO transit_commute_days(subscription_id, date, commute) VALUES(?,?,?)`,
+			func(r *sql.Rows) ([]interface{}, error) {
+				var sid int64
+				var date string
+				var c int
+				e := r.Scan(&sid, &date, &c)
+				return []interface{}{sid, date, c}, e
 			}),
 		// 목돈 바구니: 바구니 · 항목 · 장부 (장부가 빠지면 잔액을 되살릴 수 없다)
 		copy("baskets",

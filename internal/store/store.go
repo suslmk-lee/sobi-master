@@ -329,6 +329,13 @@ ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS day_rule TEXT NOT NULL DEFAUL
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS week_nth INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS weekday INTEGER NOT NULL DEFAULT 5;
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS holiday_rule TEXT NOT NULL DEFAULT 'next';
+-- 교통카드 출퇴근 일정(transit.go): 편도 요금(0 = 안 씀), 하루 탑승 횟수, 출근 요일("1234" = 월~목, 0=일 … 6=토),
+-- K-패스 환급 어림: 정률(bp, 2000 = 20%)과 정액형 기준금액(0 = 안 씀) 중 큰 쪽.
+ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS commute_fare BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS commute_trips INTEGER NOT NULL DEFAULT 2;
+ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS commute_weekdays TEXT NOT NULL DEFAULT '';
+ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS refund_rate_bp INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS refund_base BIGINT NOT NULL DEFAULT 0;
 -- 정기결제 한 달치를 처리했다는 기록. (정기결제, 월) 이 기본키라 같은 달이 두 번 등록되지 않는다.
 -- 사용자가 만들어진 거래를 지워도 기록은 남겨 다시 생기지 않게 한다(transaction_id 만 비워짐).
 -- matched=1 은 새로 만들지 않고 이미 손으로 입력한 거래에 연결했다는 뜻.
