@@ -45,6 +45,7 @@ import { BasketSpendModal } from "./BasketsPage";
 import Portal from "../components/ui/Portal";
 import IconTile from "../components/ui/IconTile";
 import DateInput from "../components/ui/DateInput";
+import InstallmentFields, { EMPTY_INSTALLMENT, installmentApplies, installmentValues } from "../InstallmentFields";
 
 const EMPTY_FORM = {
   date: today(),
@@ -63,6 +64,8 @@ const EMPTY_FORM = {
 // 닫기: Esc · 바깥 클릭 · X (자동완성 목록이 떠 있을 때 Esc 는 목록만 닫는다)
 function ManualForm({ refs, onAdded, onClose }: { refs: Refs; onAdded: () => void; onClose: () => void }) {
   const [f, setF] = useState({ ...EMPTY_FORM });
+  const [inst, setInst] = useState(EMPTY_INSTALLMENT);
+  const instOn = installmentApplies(refs, f.direction, f.paymentMethodId);
   const [err, setErr] = useState("");
   const [done, setDone] = useState(""); // 방금 등록한 거래 요약
   const amountRef = useRef<HTMLInputElement>(null);
@@ -209,12 +212,16 @@ function ManualForm({ refs, onAdded, onClose }: { refs: Refs; onAdded: () => voi
           paymentMethodId: f.paymentMethodId ? Number(f.paymentMethodId) : undefined,
           source: "manual",
           excludePerf: f.excludePerf,
+          ...installmentValues(inst, instOn),
         })
       );
-      // 금액만 바꿔 연속 입력하는 경우가 많아 금액만 비우고 나머지는 유지한다
+      const months = installmentValues(inst, instOn).installmentMonths;
+      // 금액만 바꿔 연속 입력하는 경우가 많아 금액만 비우고 나머지는 유지한다.
+      // 할부는 한 건짜리라 다음 입력에 따라가지 않게 일시불로 되돌린다.
       setF({ ...f, amount: "" });
+      setInst(EMPTY_INSTALLMENT);
       setShowSug(false);
-      setDone(`${f.date.slice(5)} ${f.merchant || "(내용 없음)"} ${won(amount)}`);
+      setDone(`${f.date.slice(5)} ${f.merchant || "(내용 없음)"} ${won(amount)}${months > 0 ? ` (${months}개월 할부)` : ""}`);
       amountRef.current?.focus();
       onAdded();
     } catch (e: any) {
@@ -357,6 +364,14 @@ function ManualForm({ refs, onAdded, onClose }: { refs: Refs; onAdded: () => voi
           onChange={(e) => setF({ ...f, memo: e.target.value })}
         />
       </div>
+      {instOn && (
+        <InstallmentFields
+          className="mb-3"
+          value={inst}
+          onChange={setInst}
+          amount={parseAmount(f.amount) || 0}
+        />
+      )}
       <div className="flex flex-wrap items-center gap-4">
         <label
           className="flex items-center gap-2 text-sm text-zinc-300"
@@ -908,6 +923,14 @@ export default function Transactions({
                         <span className="badge bg-mint-500/10 text-mint-300" title={`바구니 "${t.basketName}"에서 낸 지출 (바구니 탭 > 기록에서 뺄 수 있음)`}>
                           <PiggyBank className="h-3 w-3" />
                           바구니 · {t.basketName}
+                        </span>
+                      )}
+                      {t.installmentMonths > 0 && (
+                        <span
+                          className="badge bg-orange-500/10 text-orange-300"
+                          title={`${t.installmentMonths}개월 할부${t.installmentRateBp ? ` · 연 수수료율 ${t.installmentRateBp / 100}%` : " · 무이자"} — 지출 통계에는 전액, 카드값은 회차별로 청구`}
+                        >
+                          할부 {t.installmentMonths}개월
                         </span>
                       )}
                       {t.excludePerf && (

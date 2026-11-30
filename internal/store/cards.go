@@ -69,8 +69,17 @@ WHERE payment_method_id=? AND direction='expense' AND date >= ? AND date <= ?`,
 			return nil
 		}
 	}
+	// 실적은 산 날 전액 그대로 센다(카드사 대부분이 할부도 이용한 달 실적에 전액 넣는다).
+	// 남은 할부는 따로 한 번에 읽는다.
+	var left map[int64]installmentLeft
+	fns = append(fns, func() (err error) { left, err = s.installmentsLeft(pms, dayOf(today)); return })
 	if err := parallel(fns...); err != nil {
 		return nil, err
+	}
+	for i := range out {
+		if l, ok := left[out[i].Card.ID]; ok {
+			out[i].InstallmentLeft, out[i].InstallmentCount, out[i].InstallmentLast = l.Amount, l.Count, l.Last
+		}
 	}
 	return out, nil
 }

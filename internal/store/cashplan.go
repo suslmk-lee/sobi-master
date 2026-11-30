@@ -267,36 +267,83 @@ type billCtx struct {
 	recent map[int64]recentSpend // 카드 id → 최근 지출
 }
 
-// cardDay 는 카드 하나의 하루 지출(교통카드 거래 제외).
+// cardDay 는 카드 하나의 하루 청구분(교통카드 거래 제외). 할부 거래는 산 날 전액이 아니라
+// 회차마다 따로 한 줄씩 들어간다(installmentParts 의 날짜에).
 type cardDay struct {
 	Date    string
 	Total   int64
 	Prepaid int64 // 선결제한(paid_at 이 있는) 금액
+	Inst    int64 // 할부 회차분(선결제 제외). 최근 쓰는 속도(예상 청구액)에서는 뺀다
 	Count   int
 }
 
-// cardDaySums 는 from~to(양끝 포함) 카드 지출을 (카드, 날짜)별로 합친다.
+// cardDaySums 는 from~to(양끝 포함) 카드 청구분을 (카드, 날짜)별로 합친다.
+// 일시불은 산 날 그대로, 할부는 from~to 에 걸치는 회차만 넣는다. 그래서 할부는 from 보다 최대
+// installmentLookbackMonths 달 앞에 산 거래까지 읽는다(질의는 한 번).
 func (s *Store) cardDaySums(from, to string) (map[int64][]cardDay, error) {
+	fromT, err := time.Parse(dateLayout, from)
+	if err != nil {
+		return nil, err
+	}
+	instFrom := fmtDay(monthStart(fromT).AddDate(0, -installmentLookbackMonths, 0))
 	rows, err := s.query(`
 SELECT t.payment_method_id, t.date, COALESCE(SUM(t.amount),0),
-       COALESCE(SUM(t.amount) FILTER (WHERE t.paid_at <> ''),0), COUNT(*)
+       COALESCE(SUM(t.amount) FILTER (WHERE t.paid_at <> ''),0), COUNT(*),
+       0, 0, '', 0, 0, 0
 FROM transactions t
 JOIN payment_methods p ON p.id = t.payment_method_id AND p.type = 'card'
-WHERE t.direction='expense' AND t.date >= ? AND t.date <= ? AND `+transitTxFilter+`
+WHERE t.direction='expense' AND t.installment_months = 0 AND t.date >= ? AND t.date <= ? AND `+transitTxFilter+`
 GROUP BY t.payment_method_id, t.date
-ORDER BY t.payment_method_id, t.date`, from, to)
+UNION ALL
+SELECT t.payment_method_id, t.date, t.amount, 0, 1,
+       t.installment_months, t.installment_rate_bp, t.paid_at,
+       p.statement_start_day, p.cycle_start_day, p.billing_day
+FROM transactions t
+JOIN payment_methods p ON p.id = t.payment_method_id AND p.type = 'card'
+WHERE t.direction='expense' AND t.installment_months > 0 AND t.date >= ? AND t.date <= ? AND `+transitTxFilter+`
+ORDER BY 1, 2`, from, to, instFrom, to)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := map[int64][]cardDay{}
+	inst := map[int64]bool{} // 할부 회차를 넣은 카드 — 날짜순으로 다시 정렬해야 한다
 	for rows.Next() {
 		var id int64
 		var d cardDay
-		if err := rows.Scan(&id, &d.Date, &d.Total, &d.Prepaid, &d.Count); err != nil {
+		var months, rateBP int
+		var paidAt string
+		var pm PaymentMethod
+		if err := rows.Scan(&id, &d.Date, &d.Total, &d.Prepaid, &d.Count,
+			&months, &rateBP, &paidAt, &pm.StatementStartDay, &pm.CycleStartDay, &pm.BillingDay); err != nil {
 			return nil, err
 		}
-		out[id] = append(out[id], d)
+		if months == 0 {
+			out[id] = append(out[id], d)
+			continue
+		}
+		bought, err := time.Parse(dateLayout, d.Date)
+		if err != nil {
+			continue
+		}
+		for _, p := range installmentParts(bought, d.Total, months, rateBP, StatementStartDay(pm)) {
+			pd := fmtDay(p.Date)
+			if pd < from || pd > to {
+				continue
+			}
+			cd := cardDay{Date: pd, Total: p.Amount, Count: 1}
+			if partPrepaid(paidAt, pm, p) {
+				cd.Prepaid = p.Amount
+			} else {
+				cd.Inst = p.Amount
+			}
+			out[id] = append(out[id], cd)
+			inst[id] = true
+		}
+	}
+	for id := range inst {
+		days := out[id]
+		sort.SliceStable(days, func(i, j int) bool { return days[i].Date < days[j].Date })
 	}
 	return out, rows.Err()
 }
@@ -334,13 +381,20 @@ func mergeCardDays(a, b map[int64][]cardDay) map[int64][]cardDay {
 	return a
 }
 
+// daySum 은 여러 날의 카드 청구분 합계.
+type daySum struct {
+	Total, Prepaid, Inst int64
+	Count                int
+}
+
 // sumCardDays 는 from~to(양끝 포함) 하루 합계를 더한다.
-func sumCardDays(days []cardDay, from, to string) (total, prepaid int64, count int) {
+func sumCardDays(days []cardDay, from, to string) (s daySum) {
 	i := sort.Search(len(days), func(i int) bool { return days[i].Date >= from })
 	for ; i < len(days) && days[i].Date <= to; i++ {
-		total += days[i].Total
-		prepaid += days[i].Prepaid
-		count += days[i].Count
+		s.Total += days[i].Total
+		s.Prepaid += days[i].Prepaid
+		s.Inst += days[i].Inst
+		s.Count += days[i].Count
 	}
 	return
 }
@@ -366,8 +420,10 @@ func (c *billCtx) recentSpend(cardID int64) recentSpend {
 	}
 	v := recentSpend{Days: spendWindowDays(c.today, firstDay)}
 	from := c.today.AddDate(0, 0, -(v.Days - 1))
-	total, prepaid, _ := sumCardDays(c.days[cardID], fmtDay(from), fmtDay(c.today))
-	v.Sum = total - prepaid // 선결제하지 않은(청구로 넘어간) 지출
+	sum := sumCardDays(c.days[cardID], fmtDay(from), fmtDay(c.today))
+	// 선결제하지 않은(청구로 넘어간) 지출. 할부 회차는 앞으로 올 회차가 이미 청구서마다 들어가 있으므로
+	// 쓰는 속도에 넣으면 같은 돈을 두 번 예상하게 된다 — 뺀다.
+	v.Sum = sum.Total - sum.Prepaid - sum.Inst
 	c.recent[cardID] = v
 	return v
 }
@@ -383,7 +439,8 @@ func (c *billCtx) bill(pm PaymentMethod, y int, m time.Month) CardBill {
 		PeriodStart: fmtDay(start), PeriodEnd: fmtDay(end),
 		Closed: c.today.After(end),
 	}
-	b.Total, b.Prepaid, b.TxCount = sumCardDays(c.days[pm.ID], b.PeriodStart, b.PeriodEnd)
+	sum := sumCardDays(c.days[pm.ID], b.PeriodStart, b.PeriodEnd)
+	b.Total, b.Prepaid, b.TxCount, b.Installment = sum.Total, sum.Prepaid, sum.Count, sum.Inst
 	b.Due = b.Total - b.Prepaid
 	b.Projected = b.Due
 	// 해지된 카드는 앞으로 쓰지 않으므로 예상 지출을 더하지 않는다(해지 전 이용분만 청구).
@@ -838,6 +895,7 @@ type balanceFlows struct {
 func (s *Store) balanceFlows(asOf string, today time.Time) (balanceFlows, error) {
 	todayStr := fmtDay(today)
 	var f balanceFlows
+	var instPrepaid int64
 	err := parallel(
 		func() error {
 			return s.queryRow(`
@@ -852,10 +910,50 @@ WHERE t.date > ? AND t.date <= ? AND `+transitTxFilter+` AND `+basketTxFilter, a
 SELECT COALESCE(SUM(t.amount), 0)
 FROM transactions t
 JOIN payment_methods p ON p.id = t.payment_method_id
-WHERE t.direction='expense' AND p.type='card' AND t.paid_at > ? AND t.paid_at <= ? AND `+transitTxFilter, asOf, todayStr).Scan(&f.prepaid)
+WHERE t.direction='expense' AND p.type='card' AND t.installment_months = 0
+  AND t.paid_at > ? AND t.paid_at <= ? AND `+transitTxFilter, asOf, todayStr).Scan(&f.prepaid)
 		},
+		// 할부를 미리 갚으면 그날 남은 회차만 통장에서 나간다(이미 출금된 회차는 청구서로 빠졌다)
+		func() (err error) { instPrepaid, err = s.installmentPrepaid(asOf, todayStr); return },
 	)
+	f.prepaid += instPrepaid
 	return f, err
+}
+
+// installmentPrepaid 는 납부일이 (asOf, today] 인 할부 거래에서 그날 갚은 회차 합계.
+func (s *Store) installmentPrepaid(asOf, todayStr string) (int64, error) {
+	rows, err := s.query(`
+SELECT t.date, t.amount, t.installment_months, t.installment_rate_bp, t.paid_at,
+       p.statement_start_day, p.cycle_start_day, p.billing_day
+FROM transactions t
+JOIN payment_methods p ON p.id = t.payment_method_id
+WHERE t.direction='expense' AND p.type='card' AND t.installment_months > 0
+  AND t.paid_at > ? AND t.paid_at <= ? AND `+transitTxFilter, asOf, todayStr)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	var sum int64
+	for rows.Next() {
+		var date, paidAt string
+		var amount int64
+		var months, rateBP int
+		var pm PaymentMethod
+		if err := rows.Scan(&date, &amount, &months, &rateBP, &paidAt,
+			&pm.StatementStartDay, &pm.CycleStartDay, &pm.BillingDay); err != nil {
+			return 0, err
+		}
+		bought, err := time.Parse(dateLayout, date)
+		if err != nil {
+			continue
+		}
+		for _, p := range installmentParts(bought, amount, months, rateBP, StatementStartDay(pm)) {
+			if partPrepaid(paidAt, pm, p) {
+				sum += p.Amount
+			}
+		}
+	}
+	return sum, rows.Err()
 }
 
 // adjust 는 흐름에서 그 사이 이미 출금된 카드대금(실제 출금일이 asOf 초과, 오늘 미만)까지 뺀 잔액 변화.

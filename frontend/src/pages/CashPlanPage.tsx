@@ -13,10 +13,10 @@ import {
 import {
   AddCashBalance,
   DeleteCashBalance,
+  GetCardBillTransactions,
   GetCashPlan,
   ListCashBalances,
   ListRecurringCandidates,
-  ListTransactions,
   SaveCashSettings,
 } from "../../wailsjs/go/main/App";
 import { store } from "../../wailsjs/go/models";
@@ -105,12 +105,18 @@ function BillBreakdown({ bill, prepaidCount }: { bill: store.CardBill; prepaidCo
       </p>
       {est > 0 && (
         <p className="text-zinc-500">
-          예상분은 이 카드의 최근 {bill.avgDays}일 일평균(약 <span className="num">{won(daily)}</span>, 선결제분 제외)을
+          예상분은 이 카드의 최근 {bill.avgDays}일 일평균(약 <span className="num">{won(daily)}</span>, 선결제·할부 제외)을
           남은 날짜만큼 더한 값입니다. 아래 목록에는 실제로 기록된 거래만 나옵니다.
         </p>
       )}
       {!bill.closed && est === 0 && (
         <p className="text-zinc-500">이용기간이 끝나지 않아 금액이 더 늘어날 수 있습니다.</p>
+      )}
+      {bill.installment > 0 && (
+        <p className="text-zinc-500">
+          그중 할부 회차분 <span className="num text-orange-300">{won(bill.installment)}</span> — 할부는 산 금액
+          전체가 아니라 이번 달 회차만 들어갑니다.
+        </p>
       )}
       {bill.prepaid > 0 && (
         <p className="text-zinc-500">
@@ -765,23 +771,15 @@ export default function CashPlanPage({ refs, goSubscriptions }: { refs: Refs; go
     load();
   }, [load]);
 
-  // 결제 내역: 이용기간의 거래 중 선결제하지 않은(청구될) 것만. 선결제분은 출금액에서 빠지므로
+  // 결제 내역: 이 청구서에 들어가는 거래 중 선결제하지 않은(청구될) 것만. 선결제분은 출금액에서 빠지므로
   // 목록에서도 빼야 목록 합계와 청구액이 맞는다(빠진 건수·금액은 팝업 위 설명에 적는다).
+  // 할부는 이용기간에 산 것이 아니라 이 청구서에 회차가 들어간 것(더 일찍 산 것 포함)이 나오고, 금액은 회차분이다.
   const [drillPrepaid, setDrillPrepaid] = useState(0);
   const loadDrill = useCallback(async (b: store.CardBill) => {
     try {
-      const all =
-        (await ListTransactions(
-          new store.TxFilter({
-            from: b.periodStart,
-            to: b.periodEnd,
-            direction: "expense",
-            paymentMethodId: b.cardId,
-            sort: "amount_desc",
-          })
-        )) ?? [];
-      setDrillTx(all.filter((t) => !t.paidAt));
-      setDrillPrepaid(all.filter((t) => t.paidAt).length);
+      const all = (await GetCardBillTransactions(b.cardId, b.periodStart, b.periodEnd)) ?? [];
+      setDrillTx(all.filter((t) => !t.billPrepaid));
+      setDrillPrepaid(all.filter((t) => t.billPrepaid).length);
     } catch {
       setDrillTx([]);
       setDrillPrepaid(0);

@@ -67,6 +67,8 @@ CREATE TABLE transactions (
 	auto_classified   INTEGER NOT NULL DEFAULT 0,
 	exclude_perf      INTEGER NOT NULL DEFAULT 0,
 	paid_at           TEXT NOT NULL DEFAULT '',
+	installment_months  INTEGER NOT NULL DEFAULT 0,
+	installment_rate_bp INTEGER NOT NULL DEFAULT 0,
 	created_at        TEXT
 );
 CREATE TABLE rules (
@@ -488,16 +490,16 @@ func (s *Store) BackupToSQLite(path string) (map[string]int, error) {
 				return []interface{}{id, pass, date, list, ded, nullable(mid), memo, nullable2(createdAt)}, e
 			}),
 		copy("transactions",
-			`SELECT id, date, amount, direction, merchant, memo, member_id, category_id, payment_method_id, source, auto_classified, exclude_perf, paid_at, created_at::text FROM transactions`,
-			`INSERT INTO transactions(id, date, amount, direction, merchant, memo, member_id, category_id, payment_method_id, source, auto_classified, exclude_perf, paid_at, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			`SELECT id, date, amount, direction, merchant, memo, member_id, category_id, payment_method_id, source, auto_classified, exclude_perf, paid_at, installment_months, installment_rate_bp, created_at::text FROM transactions`,
+			`INSERT INTO transactions(id, date, amount, direction, merchant, memo, member_id, category_id, payment_method_id, source, auto_classified, exclude_perf, paid_at, installment_months, installment_rate_bp, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			func(r *sql.Rows) ([]interface{}, error) {
 				var id, amount int64
-				var auto, excl int
+				var auto, excl, months, rateBP int
 				var mid, cid, pid sql.NullInt64
 				var date, direction, merchant, memo, source, paidAt string
 				var createdAt sql.NullString
-				e := r.Scan(&id, &date, &amount, &direction, &merchant, &memo, &mid, &cid, &pid, &source, &auto, &excl, &paidAt, &createdAt)
-				return []interface{}{id, date, amount, direction, merchant, memo, nullable(mid), nullable(cid), nullable(pid), source, auto, excl, paidAt, nullable2(createdAt)}, e
+				e := r.Scan(&id, &date, &amount, &direction, &merchant, &memo, &mid, &cid, &pid, &source, &auto, &excl, &paidAt, &months, &rateBP, &createdAt)
+				return []interface{}{id, date, amount, direction, merchant, memo, nullable(mid), nullable(cid), nullable(pid), source, auto, excl, paidAt, months, rateBP, nullable2(createdAt)}, e
 			}),
 		// 회비 연결이 빠지면 납부 기록·"회비 아님"이 사라져 장부가 달라진다
 		copy("dues_links",
