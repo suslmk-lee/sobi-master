@@ -19,6 +19,8 @@ import {
   GetMerchantSuggestions,
   ListTransactions,
   UndoDelete,
+  GetCommuteCalendar,
+  SetCommuteDay,
 } from "../../wailsjs/go/main/App";
 import { store } from "../../wailsjs/go/models";
 import {
@@ -508,6 +510,27 @@ export default function Transactions({
     setSelDay(todayStr.startsWith(month) ? todayStr : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [month]);
+  // 달력의 출퇴근 표시(출퇴근 일정을 넣은 교통카드가 있을 때). 못 읽으면 표시만 빠진다.
+  const [commute, setCommute] = useState<store.CommuteCal[]>([]);
+  const loadCommute = useCallback(async () => {
+    try {
+      setCommute((await GetCommuteCalendar(month)) ?? []);
+    } catch {
+      setCommute([]);
+    }
+  }, [month]);
+  useEffect(() => {
+    if (view === "calendar") loadCommute();
+  }, [view, loadCommute]);
+  const setCommuteDay = async (subId: number, date: string, state: string) => {
+    try {
+      await SetCommuteDay(subId, date, state);
+    } catch (e: any) {
+      setMsg(String(e));
+    }
+    loadCommute();
+    load(); // 추정 교통비 거래 금액이 바뀌었을 수 있다
+  };
   const [editTx, setEditTx] = useState<store.Transaction | null>(null);
   // 정기결제로 등록할 거래 id (모달이 열려 있을 때만 값이 있다)
   const [subTxId, setSubTxId] = useState<number | null>(null);
@@ -844,10 +867,18 @@ export default function Transactions({
       {view === "calendar" && (
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
           <div className="surface p-4">
-            <TxCalendar month={month} txs={txs} selected={selDay} today={todayStr} onSelect={setSelDay} />
+            <TxCalendar month={month} txs={txs} selected={selDay} today={todayStr} onSelect={setSelDay} commute={commute} />
           </div>
           <div className="surface p-4 lg:sticky lg:top-4">
-            <DayPanel date={selDay} txs={txs} onAdd={openAdding} onEdit={setEditTx} onDelete={remove} />
+            <DayPanel
+              date={selDay}
+              txs={txs}
+              onAdd={openAdding}
+              onEdit={setEditTx}
+              onDelete={remove}
+              commute={commute}
+              onCommute={setCommuteDay}
+            />
           </div>
         </div>
       )}

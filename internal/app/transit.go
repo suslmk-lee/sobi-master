@@ -43,6 +43,30 @@ func (a *App) SaveTransitMonth(subID int64, ym string, fare, refund int64) (stor
 	return out, err
 }
 
+// GetCommuteCalendar 는 ym 달 출퇴근 날짜(거래내역 달력용). 출퇴근 일정이 있는 켜진 교통카드마다 한 줄.
+func (a *App) GetCommuteCalendar(ym string) ([]store.CommuteCal, error) {
+	if err := a.ensure(); err != nil {
+		return nil, err
+	}
+	out, err := a.st.CommuteCalendar(ym, time.Now())
+	logIf("GetCommuteCalendar", err)
+	return out, err
+}
+
+// SetCommuteDay 는 하루 출퇴근을 바꾼다(state: "on" 출근함 | "off" 안 함 | "auto" 일정대로).
+// 바꾼 뒤 아직 추정인 달의 교통비를 다시 어림한다(실제 금액으로 확정한 달은 그대로).
+func (a *App) SetCommuteDay(subID int64, date, state string) error {
+	if err := a.ensure(); err != nil {
+		return err
+	}
+	if err := a.st.SetCommuteDay(subID, date, state); err != nil {
+		logIf("SetCommuteDay", err)
+		return err
+	}
+	logIf("교통카드 다시 어림", a.runTransit(time.Now()))
+	return nil
+}
+
 // annotateTransit 은 교통카드 월 기록 거래에 교통카드 이름을 붙인다(거래내역에서 정기결제 버튼 대신 표시).
 func (a *App) annotateTransit(txs []store.Transaction) {
 	if len(txs) == 0 {

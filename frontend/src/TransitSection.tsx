@@ -45,12 +45,122 @@ function dday(d: string): string {
   return n === 0 ? "오늘" : n > 0 ? `D-${n}` : `${-n}일 지남`;
 }
 const idOrUndef = (s: string) => (s ? Number(s) : undefined);
+// 환급 어림값을 믿을 만한지: K-패스 규칙을 넣었거나 실제 금액을 넣은 달이 있으면
+const refundKnown = (st: store.TransitStatus) => st.basis > 0 || st.sub.refundRateBp > 0 || st.sub.refundBase > 0;
 
 const HOLIDAY_RULES: [string, string][] = [
   ["next", "다음 영업일"],
   ["prev", "이전 영업일"],
   ["none", "그날 그대로"],
 ];
+
+// ---------- 출퇴근 일정 · K-패스 환급 (교통카드 등록/수정 안) ----------
+const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
+
+type CommuteForm = {
+  commuteFare: string;
+  commuteTrips: string;
+  commuteWeekdays: string;
+  refundRate: string;
+  refundBase: string;
+};
+
+function CommuteFields({ f, set }: { f: CommuteForm; set: (p: Partial<CommuteForm>) => void }) {
+  const fare = parseAmount(f.commuteFare) || 0;
+  const trips = Number(f.commuteTrips) || 2;
+  const toggleDay = (i: number) => {
+    const d = String(i);
+    const next = f.commuteWeekdays.includes(d) ? f.commuteWeekdays.replace(d, "") : f.commuteWeekdays + d;
+    set({ commuteWeekdays: next.split("").sort().join("") });
+  };
+  // 보통 달: 출근 요일 수 × 52주 ÷ 12 (서버가 예상 요금을 비웠을 때 쓰는 값과 같다)
+  const typicalDays = Math.floor((f.commuteWeekdays.length * 52) / 12);
+  return (
+    <div className="surface-inset space-y-3 rounded-2xl p-3.5 sm:col-span-2">
+      <div>
+        <span className="field-label">출퇴근 일정 (선택)</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm text-zinc-400">편도</span>
+          <input
+            className="input-field num !w-28"
+            inputMode="numeric"
+            placeholder="예: 2,150"
+            aria-label="편도 요금"
+            value={f.commuteFare}
+            onChange={(e) => set({ commuteFare: formatAmount(e.target.value) })}
+          />
+          <span className="text-sm text-zinc-400">원 · 하루</span>
+          <select
+            className="input-field num !w-auto"
+            aria-label="하루 탑승 횟수"
+            value={f.commuteTrips}
+            onChange={(e) => set({ commuteTrips: e.target.value })}
+          >
+            {[1, 2, 3, 4].map((n) => (
+              <option key={n} value={n}>{n}번</option>
+            ))}
+          </select>
+          <span className="text-sm text-zinc-400">탑승</span>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="출근 요일">
+          {WEEKDAYS.map((w, i) => {
+            const on = f.commuteWeekdays.includes(String(i));
+            return (
+              <button
+                key={w}
+                type="button"
+                aria-pressed={on}
+                onClick={() => toggleDay(i)}
+                className={`h-8 w-9 rounded-lg border text-sm transition-colors ${
+                  on ? "border-sky-400/50 bg-sky-500/15 text-sky-200" : "border-white/10 text-zinc-500 hover:text-zinc-200"
+                }`}
+              >
+                {w}
+              </button>
+            );
+          })}
+          {fare > 0 && f.commuteWeekdays && (
+            <span className="num ml-1 text-xs text-zinc-400">
+              하루 {won(fare * trips)} · 보통 달 약 {typicalDays}일 {won(typicalDays * fare * trips)}
+            </span>
+          )}
+        </div>
+        <span className="label-mono mt-1.5 block whitespace-normal">
+          넣으면 출금 달의 전달 1일~말일 출근일(공휴일 빼고)로 요금을 어림합니다. 안 나간 날·더 나간 날은 거래내역 →
+          달력에서 날짜를 눌러 바꿉니다
+        </span>
+      </div>
+      <div>
+        <span className="field-label">K-패스 환급</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm text-zinc-400">정률</span>
+          <input
+            className="input-field num !w-20"
+            inputMode="decimal"
+            aria-label="환급률 (%)"
+            placeholder="20"
+            value={f.refundRate}
+            onChange={(e) => set({ refundRate: e.target.value.replace(/[^0-9.,]/g, "") })}
+          />
+          <span className="text-sm text-zinc-400">% · 정액형 기준금액</span>
+          <input
+            className="input-field num !w-28"
+            inputMode="numeric"
+            aria-label="정액형 기준금액"
+            placeholder="안 씀"
+            value={f.refundBase}
+            onChange={(e) => set({ refundBase: formatAmount(e.target.value) })}
+          />
+          <span className="text-sm text-zinc-400">원</span>
+        </div>
+        <span className="label-mono mt-1.5 block whitespace-normal">
+          둘 중 환급이 큰 쪽으로 어림합니다(한 달 15번 미만이면 0). 일반·수도권 기준이며 정책이 바뀌면 여기서 고치세요. 둘 다
+          비우면 실제 금액을 넣은 달들의 환급 비율로 어림합니다
+        </span>
+      </div>
+    </div>
+  );
+}
 
 // ---------- 교통카드 등록/수정 ----------
 function TransitForm({
@@ -82,6 +192,13 @@ function TransitForm({
     paymentMethodId: sub?.paymentMethodId ? String(sub.paymentMethodId) : "",
     memo: sub?.memo ?? "",
     active: sub?.active ?? true,
+    // 출퇴근 일정 (편도 요금을 비우면 안 씀)
+    commuteFare: sub?.commuteFare ? formatAmount(String(sub.commuteFare)) : "",
+    commuteTrips: String(sub?.commuteTrips || 2),
+    commuteWeekdays: sub?.commuteWeekdays || "12345",
+    // K-패스 환급 규칙. 아직 안 넣었으면 일반(수도권) 기본값: 정률 20% · 정액형 기준 62,000원
+    refundRate: sub && (sub.refundRateBp || sub.refundBase) ? (sub.refundRateBp ? String(sub.refundRateBp / 100) : "") : "20",
+    refundBase: sub && (sub.refundRateBp || sub.refundBase) ? (sub.refundBase ? formatAmount(String(sub.refundBase)) : "") : "62,000",
   }));
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -103,8 +220,11 @@ function TransitForm({
     e.preventDefault();
     setErr("");
     const amount = parseAmount(f.amount) || 0;
+    const commuteFare = parseAmount(f.commuteFare) || 0;
     if (!f.name.trim()) return setErr("이름을 입력하세요.");
-    if (amount <= 0) return setErr("한 달 예상 요금을 입력하세요.");
+    if (amount <= 0 && commuteFare <= 0) return setErr("한 달 예상 요금이나 출퇴근 일정을 입력하세요.");
+    if (commuteFare > 0 && !f.commuteWeekdays) return setErr("출근 요일을 고르세요.");
+    const rate = parseFloat(f.refundRate.replace(",", "."));
     setBusy(true);
     try {
       await SaveSubscription(
@@ -132,6 +252,11 @@ function TransitForm({
           memo: f.memo,
           active: f.active,
           autoPost: true,
+          commuteFare,
+          commuteTrips: Number(f.commuteTrips) || 2,
+          commuteWeekdays: commuteFare > 0 ? f.commuteWeekdays : "",
+          refundRateBp: rate > 0 ? Math.round(rate * 100) : 0,
+          refundBase: parseAmount(f.refundBase) || 0,
         })
       );
       onSaved();
@@ -151,7 +276,9 @@ function TransitForm({
         </Field>
         <Field label="한 달 예상 요금">
           <input className="input-field num" inputMode="numeric" placeholder="0" value={f.amount} onChange={(e) => set({ amount: formatAmount(e.target.value) })} />
-          <span className="label-mono mt-1 block whitespace-normal">실제 금액을 한 번 넣고 나면 최근 몇 달 평균으로 어림합니다</span>
+          <span className="label-mono mt-1 block whitespace-normal">
+            출퇴근 일정을 넣으면 출근일로 계산하므로 비워도 됩니다. 없으면 실제 금액을 넣은 최근 몇 달 평균으로 어림합니다
+          </span>
         </Field>
         <Field label="출금일" className="sm:col-span-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -170,6 +297,7 @@ function TransitForm({
           </div>
           <span className="label-mono mt-1 block whitespace-normal">한 달 요금이 빠지고 K-패스 환급이 들어오는 날</span>
         </Field>
+        <CommuteFields f={f} set={set} />
         <Field label="결제수단 (교통카드)" className="sm:col-span-2">
           <div className="flex gap-2">
             <select className="input-field min-w-0 flex-1" value={f.paymentMethodId} onChange={(e) => set({ paymentMethodId: e.target.value })}>
@@ -438,10 +566,26 @@ export default function TransitSection({ refs, reloadRefs }: { refs: Refs; reloa
                   <p className="num mt-3 text-xs leading-relaxed text-zinc-300">
                     다음 {shortDate(st.nextDate)} 출금 <span className="text-zinc-500">({dday(st.nextDate)})</span> · 예상 요금{" "}
                     {won(st.estFare)}
-                    {st.basis > 0 ? ` · 환급 약 ${won(st.estRefund)}` : ""}
+                    {refundKnown(st) ? ` · 환급 약 ${won(st.estRefund)}` : ""}
+                    {st.nextUsage && (
+                      <span className="text-zinc-500">
+                        {" "}({monthLabel(st.nextUsage.ym)} 출근 {st.nextUsage.days}일 · {st.nextUsage.trips}번)
+                      </span>
+                    )}
                     <br />
                     <span className="text-zinc-400">출금 통장에 {won(st.estFare)} 이상 두세요</span>
-                    {st.basis === 0 && <span className="text-zinc-500"> · 환급은 첫 실제 기록 뒤부터 어림합니다</span>}
+                    {!refundKnown(st) && <span className="text-zinc-500"> · 환급은 첫 실제 기록 뒤부터 어림합니다</span>}
+                  </p>
+                )}
+                {!off && st.curUsage && (
+                  <p className="num mt-2 text-xs leading-relaxed text-zinc-400">
+                    <TrainFront className="mr-1 inline h-3 w-3 align-[-1px] text-sky-300" />
+                    {monthLabel(st.curUsage.ym)} 출근 {st.curUsage.days}일 중 {st.curUsage.daysSoFar}일 지남 · 약{" "}
+                    {won(st.curUsage.fare)}
+                    {st.curUsage.refund > 0 && ` (환급 약 ${won(st.curUsage.refund)})`}
+                    {st.curUsage.chargeDate && ` → ${shortDate(st.curUsage.chargeDate)} 출금`}
+                    <br />
+                    <span className="text-zinc-500">안 나간 날·더 나간 날은 거래내역 → 달력에서 날짜를 눌러 바꿉니다</span>
                   </p>
                 )}
               </div>

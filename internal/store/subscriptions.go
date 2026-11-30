@@ -68,6 +68,16 @@ type Subscription struct {
 	PaidThroughAt string `json:"paidThroughAt"`
 	PaidThroughTx int64  `json:"paidThroughTx"`
 
+	// 교통카드(KindTransit) 출퇴근 일정 — commute.go. CommuteFare 가 0 이면 쓰지 않는다.
+	// CommuteWeekdays 는 출근 요일 숫자 모음("1234" = 월~목, 0=일 … 6=토).
+	CommuteFare     int64  `json:"commuteFare"`
+	CommuteTrips    int    `json:"commuteTrips"`
+	CommuteWeekdays string `json:"commuteWeekdays"`
+	// K-패스 환급 어림: 정률(RefundRateBP, 2000 = 20%)과 정액형(RefundBase 를 넘는 금액) 중 큰 쪽.
+	// 둘 다 0 이면 확정한 달들의 환급 비율로 어림한다.
+	RefundRateBP int   `json:"refundRateBp"`
+	RefundBase   int64 `json:"refundBase"`
+
 	// 조회 편의용 조인 결과
 	CategoryName      string `json:"categoryName"`
 	MemberName        string `json:"memberName"`
@@ -133,6 +143,7 @@ SELECT s.id, s.name, s.merchant, s.amount, s.cycle, s.billing_day, s.billing_mon
        s.start_ym, s.end_ym, s.next_amount, s.next_amount_ym,
        s.category_id, s.member_id, s.payment_method_id, s.memo, s.active, s.auto_post, s.auto_since,
        s.kind, s.paid_through, s.paid_through_at, s.paid_through_tx,
+       s.commute_fare, s.commute_trips, s.commute_weekdays, s.refund_rate_bp, s.refund_base,
        CASE WHEN c.id IS NULL THEN ''
             WHEN cp.name IS NULL THEN c.name
             ELSE cp.name || ' > ' || c.name END,
@@ -153,6 +164,7 @@ func scanSub(rows *sql.Rows) (Subscription, error) {
 		&s.StartYM, &s.EndYM, &s.NextAmount, &s.NextAmountYM,
 		&cid, &mid, &pid, &s.Memo, &active, &autoPost, &s.AutoSince,
 		&s.Kind, &s.PaidThrough, &s.PaidThroughAt, &s.PaidThroughTx,
+		&s.CommuteFare, &s.CommuteTrips, &s.CommuteWeekdays, &s.RefundRateBP, &s.RefundBase,
 		&s.CategoryName, &s.MemberName, &s.PaymentMethodName)
 	if err != nil {
 		return s, err
@@ -234,6 +246,7 @@ func (s *Store) SaveSubscription(sub Subscription) (Subscription, error) {
 		nullableID(sub.CategoryID), nullableID(sub.MemberID), nullableID(sub.PaymentMethodID),
 		sub.Memo, active, boolToInt(sub.AutoPost), sub.AutoSince,
 		sub.Kind, sub.PaidThrough, sub.PaidThroughAt, sub.PaidThroughTx,
+		sub.CommuteFare, sub.CommuteTrips, sub.CommuteWeekdays, sub.RefundRateBP, sub.RefundBase,
 	}
 	if sub.ID == 0 {
 		var id int64
@@ -242,8 +255,9 @@ INSERT INTO subscriptions(name, merchant, amount, cycle, billing_day, billing_mo
 	day_rule, week_nth, weekday, holiday_rule,
 	start_ym, end_ym, next_amount, next_amount_ym,
 	category_id, member_id, payment_method_id, memo, active, auto_post, auto_since,
-	kind, paid_through, paid_through_at, paid_through_tx)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, args...).Scan(&id)
+	kind, paid_through, paid_through_at, paid_through_tx,
+	commute_fare, commute_trips, commute_weekdays, refund_rate_bp, refund_base)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, args...).Scan(&id)
 		if err != nil {
 			return sub, err
 		}
@@ -255,7 +269,8 @@ UPDATE subscriptions SET name=?, merchant=?, amount=?, cycle=?, billing_day=?, b
 	day_rule=?, week_nth=?, weekday=?, holiday_rule=?,
 	start_ym=?, end_ym=?, next_amount=?, next_amount_ym=?,
 	category_id=?, member_id=?, payment_method_id=?, memo=?, active=?, auto_post=?, auto_since=?,
-	kind=?, paid_through=?, paid_through_at=?, paid_through_tx=?
+	kind=?, paid_through=?, paid_through_at=?, paid_through_tx=?,
+	commute_fare=?, commute_trips=?, commute_weekdays=?, refund_rate_bp=?, refund_base=?
 WHERE id=?`, append(args, sub.ID)...)
 	return sub, err
 }

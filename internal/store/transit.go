@@ -45,6 +45,13 @@ CREATE TABLE IF NOT EXISTS transit_months (
 	PRIMARY KEY (subscription_id, ym)
 );
 CREATE INDEX IF NOT EXISTS idx_transit_months_tx ON transit_months(transaction_id);
+-- 출퇴근 일정의 예외일(commute.go): 출근 요일인데 안 나간 날(commute=0), 요일이 아닌데 나간 날(commute=1).
+CREATE TABLE IF NOT EXISTS transit_commute_days (
+	subscription_id BIGINT NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+	date            TEXT NOT NULL,
+	commute         INTEGER NOT NULL,
+	PRIMARY KEY (subscription_id, date)
+);
 `
 
 // transitTxFilter 는 교통카드 월 기록 거래를 빼는 조건(자금 계획 계산용). t 는 transactions 별칭.
@@ -75,6 +82,9 @@ type TransitStatus struct {
 	Basis int `json:"basis"`
 	// Pending 은 아직 추정인 달 수(실제 금액을 넣어야 할 달).
 	Pending int `json:"pending"`
+	// 출퇴근 일정이 있으면: 다음 출금에 들어가는 달(NextUsage, NextYM 의 전달)과 지금 타고 있는 이번 달(CurUsage).
+	NextUsage *CommuteUsage `json:"nextUsage"`
+	CurUsage  *CommuteUsage `json:"curUsage"`
 }
 
 func transitMemo(fare, refund int64, estimated bool) string {
@@ -131,6 +141,9 @@ func TransitEstimate(sub Subscription, months []TransitMonth) (fare, refund int6
 // 교통카드는 매달 한 번 빠지고, 출금일이 지나면 앱이 그달 기록을 만든다(AutoPost 를 켜 두어 시작 월 AutoSince 를 서버가 정하게 한다).
 // 일반 정기결제 자동 등록·대조는 DueIn 이 거르므로 돌지 않는다.
 func normalizeTransit(sub *Subscription) error {
+	if err := normalizeCommute(sub); err != nil {
+		return err
+	}
 	if sub.Amount <= 0 {
 		return fmt.Errorf("한 달 예상 요금을 입력하세요")
 	}
@@ -294,7 +307,12 @@ func (s *Store) RunTransit(today time.Time) (int, error) {
 		for _, m := range months {
 			have[m.YM] = true
 		}
-		fare, refund, _ := TransitEstimate(sub, months)
+		var over map[string]bool
+		if sub.hasCommute() {
+			if over, err = s.commuteOverrides(sub.ID); err != nil {
+				return posted, err
+			}
+		}
 		for ym, n := sub.AutoSince, 0; ym <= curYM && n < maxDuesMonths; ym, n = addYM(ym, 1), n+1 {
 			if have[ym] {
 				continue
@@ -303,12 +321,28 @@ func (s *Store) RunTransit(today time.Time) (int, error) {
 			if err != nil || date > todayStr {
 				continue
 			}
+			fare, refund, _ := transitEstimateFor(sub, months, ym, cal, over)
 			ok, err := s.postTransitEstimate(sub, ym, date, fare, refund)
 			if err != nil {
 				return posted, err
 			}
 			if ok {
 				posted++
+			}
+		}
+		// 출퇴근 일정이 있으면 아직 추정인 달을 지금 일정·예외일로 다시 어림한다(확정한 달은 그대로).
+		if sub.hasCommute() {
+			for _, m := range months {
+				if !m.Estimated {
+					continue
+				}
+				fare, refund, _ := transitEstimateFor(sub, months, m.YM, cal, over)
+				if fare == m.Fare && refund == m.Refund {
+					continue
+				}
+				if _, _, err := s.writeTransitMonth(sub, m.YM, m.Date, fare, refund, true); err != nil {
+					return posted, err
+				}
 			}
 		}
 	}
@@ -346,62 +380,89 @@ func (s *Store) SaveTransitMonth(subID int64, ym string, fare, refund int64) (Tr
 	if err != nil {
 		return TransitMonth{}, err
 	}
+	out, _, err := s.writeTransitMonth(sub, ym, date, fare, refund, false)
+	return out, err
+}
 
+// writeTransitMonth 는 ym 달 기록과 실부담 거래를 함께 쓴다.
+//   - estimated=false: 실제 금액으로 기록하거나 고친다(추정 표시를 지운다). 없던 달이면 새로 만든다.
+//   - estimated=true: 아직 추정인 기록만 새 어림값으로 고친다(출퇴근 일정·예외일이 바뀌었을 때).
+//     기록이 없거나 이미 실제 금액으로 확정한 달은 건드리지 않고 ok=false.
+//
+// 실부담이 0 이하면 지출 거래를 지운다. 거래가 지워져 있었으면 실제 금액을 넣을 때만 다시 만든다
+// (자동으로 다시 어림할 때는 만들지 않는다).
+func (s *Store) writeTransitMonth(sub Subscription, ym, date string, fare, refund int64, estimated bool) (TransitMonth, bool, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return TransitMonth{}, err
+		return TransitMonth{}, false, err
 	}
 	defer tx.Rollback()
 	now := nowFunc().Format("2006-01-02 15:04:05")
-	if _, err := tx.Exec(pq(`
+	if estimated {
+		res, err := tx.Exec(pq(`UPDATE transit_months SET fare=?, refund=?, updated_at=? WHERE subscription_id=? AND ym=? AND estimated=1`),
+			fare, refund, now, sub.ID, ym)
+		if err != nil {
+			return TransitMonth{}, false, err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return TransitMonth{}, false, err
+		}
+	} else if _, err := tx.Exec(pq(`
 INSERT INTO transit_months(subscription_id, ym, date, fare, refund, estimated, updated_at) VALUES(?,?,?,?,?,0,?)
 ON CONFLICT (subscription_id, ym) DO UPDATE SET fare=EXCLUDED.fare, refund=EXCLUDED.refund, estimated=0, updated_at=EXCLUDED.updated_at`),
-		subID, ym, date, fare, refund, now); err != nil {
-		return TransitMonth{}, err
+		sub.ID, ym, date, fare, refund, now); err != nil {
+		return TransitMonth{}, false, err
 	}
 	var curDate string
 	var tid sql.NullInt64
 	if err := tx.QueryRow(pq(`SELECT date, transaction_id FROM transit_months WHERE subscription_id=? AND ym=? FOR UPDATE`),
-		subID, ym).Scan(&curDate, &tid); err != nil {
-		return TransitMonth{}, err
+		sub.ID, ym).Scan(&curDate, &tid); err != nil {
+		return TransitMonth{}, false, err
 	}
 	// 거래가 남아 있는지 (사용자가 거래내역에서 지웠으면 ON DELETE SET NULL 로 비어 있다)
 	var txID int64
 	if tid.Valid {
 		txID = tid.Int64
 	}
-	t := transitTx(sub, curDate, fare, refund, false)
+	t := transitTx(sub, curDate, fare, refund, estimated)
 	switch {
 	case t.Amount > 0 && txID > 0:
 		if _, err := tx.Exec(pq(`UPDATE transactions SET amount=?, memo=? WHERE id=?`), t.Amount, t.Memo, txID); err != nil {
-			return TransitMonth{}, err
+			return TransitMonth{}, false, err
 		}
+	case t.Amount > 0 && estimated:
+		// 자동으로 다시 어림할 때는 거래를 새로 만들지 않는다 — 사용자가 거래내역에서 지운 것을 되살리지 않게
 	case t.Amount > 0:
 		if err := tx.QueryRow(pq(insertTxSQL), insertTxArgs(t)...).Scan(&txID); err != nil {
-			return TransitMonth{}, err
+			return TransitMonth{}, false, err
 		}
-		if _, err := tx.Exec(pq(`UPDATE transit_months SET transaction_id=? WHERE subscription_id=? AND ym=?`), txID, subID, ym); err != nil {
-			return TransitMonth{}, err
+		if _, err := tx.Exec(pq(`UPDATE transit_months SET transaction_id=? WHERE subscription_id=? AND ym=?`), txID, sub.ID, ym); err != nil {
+			return TransitMonth{}, false, err
 		}
 	case txID > 0:
 		if _, err := tx.Exec(pq(`DELETE FROM transactions WHERE id=?`), txID); err != nil {
-			return TransitMonth{}, err
+			return TransitMonth{}, false, err
 		}
 		txID = 0
 	}
 	if err := tx.Commit(); err != nil {
-		return TransitMonth{}, err
+		return TransitMonth{}, false, err
 	}
-	out := TransitMonth{SubscriptionID: subID, YM: ym, Date: curDate, Fare: fare, Refund: refund, Net: fare - refund}
+	out := TransitMonth{SubscriptionID: sub.ID, YM: ym, Date: curDate, Fare: fare, Refund: refund, Net: fare - refund, Estimated: estimated}
 	if txID > 0 {
 		out.TransactionID = &txID
 	}
-	return out, nil
+	return out, true, nil
 }
 
 // BuildTransitStatus 는 교통카드 화면 자료를 계산한다(순수 함수 — 시험하기 쉽게).
 // months 는 이 교통카드의 기록 전체. 다음 출금은 기록이 없는 달 중 출금일이 오늘 이후인 첫 달.
 func BuildTransitStatus(sub Subscription, months []TransitMonth, today time.Time, cal *holiday.Calendar) TransitStatus {
+	return BuildTransitStatusWith(sub, months, today, cal, nil)
+}
+
+// BuildTransitStatusWith 는 출퇴근 예외일(over: 날짜 → 출근 여부)까지 반영한 BuildTransitStatus.
+func BuildTransitStatusWith(sub Subscription, months []TransitMonth, today time.Time, cal *holiday.Calendar, over map[string]bool) TransitStatus {
 	st := TransitStatus{Sub: sub, Months: []TransitMonth{}}
 	sorted := append([]TransitMonth(nil), months...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].YM > sorted[j].YM })
@@ -432,6 +493,17 @@ func BuildTransitStatus(sub Subscription, months []TransitMonth, today time.Time
 		st.NextYM, st.NextDate = ym, date
 		break
 	}
+	if st.NextYM != "" {
+		st.EstFare, st.EstRefund, _ = transitEstimateFor(sub, months, st.NextYM, cal, over)
+	}
+	if sub.hasCommute() {
+		cur := commuteUsage(sub, today.Format("2006-01"), cal, over, todayStr)
+		st.CurUsage = &cur
+		if st.NextYM != "" {
+			next := commuteUsage(sub, addYM(st.NextYM, -1), cal, over, todayStr)
+			st.NextUsage = &next
+		}
+	}
 	return st
 }
 
@@ -456,7 +528,13 @@ func (s *Store) TransitBook(today time.Time) ([]TransitStatus, error) {
 		if err != nil {
 			return out, err
 		}
-		out = append(out, BuildTransitStatus(sub, months, today, cal))
+		var over map[string]bool
+		if sub.hasCommute() {
+			if over, err = s.commuteOverrides(sub.ID); err != nil {
+				return out, err
+			}
+		}
+		out = append(out, BuildTransitStatusWith(sub, months, today, cal, over))
 	}
 	return out, nil
 }
