@@ -14,6 +14,7 @@ import {
 import Portal from "./components/ui/Portal";
 import IconTile from "./components/ui/IconTile";
 import DateInput from "./components/ui/DateInput";
+import InstallmentFields, { installmentApplies, installmentFormOf, installmentValues } from "./InstallmentFields";
 
 // 거래 한 건 수정 모달. 거래내역 탭과 통계의 월별 상세 드릴다운에서 같이 쓴다.
 // 저장은 ClassifyTransaction 을 거치므로, 카테고리를 직접 고르면 규칙 학습까지 이어진다.
@@ -39,7 +40,9 @@ export default function EditModal({
     paymentMethodId: tx.paymentMethodId ? String(tx.paymentMethodId) : "",
     excludePerf: tx.excludePerf,
   });
+  const [inst, setInst] = useState(installmentFormOf(tx));
   const [err, setErr] = useState("");
+  const instOn = installmentApplies(refs, f.direction, f.paymentMethodId);
 
   const save = async (e: FormEvent) => {
     e.preventDefault();
@@ -62,6 +65,7 @@ export default function EditModal({
           categoryId: f.categoryId ? Number(f.categoryId) : undefined,
           paymentMethodId: f.paymentMethodId ? Number(f.paymentMethodId) : undefined,
           excludePerf: f.excludePerf,
+          ...installmentValues(inst, instOn),
         })
       );
       onSaved();
@@ -193,6 +197,15 @@ export default function EditModal({
                 ))}
               </select>
             </label>
+            {instOn && (
+              <InstallmentFields
+                className="sm:col-span-3"
+                labeled
+                value={inst}
+                onChange={setInst}
+                amount={parseAmount(f.amount) || 0}
+              />
+            )}
             <label className="block sm:col-span-3">
               <span className="field-label">메모</span>
               <input

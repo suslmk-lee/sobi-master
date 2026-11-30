@@ -457,7 +457,7 @@ func (s *Store) DeletePaymentMethod(id int64) error {
 const txSelect = `
 SELECT t.id, t.date, t.amount, t.direction, t.merchant, t.memo,
        t.member_id, t.category_id, t.payment_method_id, t.source, t.auto_classified,
-       t.exclude_perf, t.paid_at,
+       t.exclude_perf, t.paid_at, t.installment_months, t.installment_rate_bp,
        COALESCE(m.name, ''),
        CASE WHEN c.id IS NULL THEN ''
             WHEN cp.name IS NULL THEN c.name
@@ -482,7 +482,7 @@ func (s *Store) scanTx(rows *sql.Rows) (Transaction, error) {
 	var mid, cid, pid sql.NullInt64
 	var auto, excl int
 	err := rows.Scan(&t.ID, &t.Date, &t.Amount, &t.Direction, &t.Merchant, &t.Memo,
-		&mid, &cid, &pid, &t.Source, &auto, &excl, &t.PaidAt,
+		&mid, &cid, &pid, &t.Source, &auto, &excl, &t.PaidAt, &t.InstallmentMonths, &t.InstallmentRateBP,
 		&t.MemberName, &t.CategoryName, &t.PaymentMethodName, &t.SubscriptionName, &t.PrepaidName)
 	if err != nil {
 		return t, err
@@ -608,18 +608,43 @@ func (s *Store) ListTransactions(f TxFilter) ([]Transaction, error) {
 // insertTxSQL/insertTxArgs 는 거래 한 건 INSERT. 일반 등록과 정기결제 자동 등록이 함께 써서
 // 두 경로의 저장 방식(가맹점 trim, 빈 방향 기본값 등)이 어긋나지 않게 한다.
 const insertTxSQL = `
-INSERT INTO transactions(date, amount, direction, merchant, memo, member_id, category_id, payment_method_id, source, auto_classified, exclude_perf, paid_at)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`
+INSERT INTO transactions(date, amount, direction, merchant, memo, member_id, category_id, payment_method_id, source, auto_classified, exclude_perf, paid_at, installment_months, installment_rate_bp)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`
 
 func insertTxArgs(t Transaction) []interface{} {
 	if t.Direction == "" {
 		t.Direction = "expense"
 	}
+	months, rate := normInstallment(t)
 	return []interface{}{
 		t.Date, t.Amount, t.Direction, strings.TrimSpace(t.Merchant), t.Memo,
 		nullableID(t.MemberID), nullableID(t.CategoryID), nullableID(t.PaymentMethodID),
 		t.Source, boolToInt(t.AutoClassified), boolToInt(t.ExcludePerf), strings.TrimSpace(t.PaidAt),
+		months, rate,
 	}
+}
+
+// ValidateInstallment 는 할부 입력을 확인한다: 개월 수는 0(일시불) 또는 2~36, 수수료율은 0~24%.
+func ValidateInstallment(t Transaction) error {
+	if t.InstallmentMonths != 0 && (t.InstallmentMonths < 2 || t.InstallmentMonths > MaxInstallmentMonths) {
+		return fmt.Errorf("할부 개월 수는 2~%d개월이어야 합니다", MaxInstallmentMonths)
+	}
+	if t.InstallmentRateBP < 0 || t.InstallmentRateBP > maxInstallmentRateBP {
+		return fmt.Errorf("할부 수수료율은 0~24%% 사이여야 합니다")
+	}
+	return nil
+}
+
+// normInstallment 는 저장할 할부 값. 지출이 아니거나 일시불이면 둘 다 0 이다(수수료율만 남지 않게).
+func normInstallment(t Transaction) (months, rateBP int) {
+	dir := t.Direction
+	if dir == "" {
+		dir = "expense"
+	}
+	if dir != "expense" || t.InstallmentMonths < 2 {
+		return 0, 0
+	}
+	return t.InstallmentMonths, t.InstallmentRateBP
 }
 
 func (s *Store) AddTransaction(t Transaction) (int64, error) {
@@ -629,13 +654,16 @@ func (s *Store) AddTransaction(t Transaction) (int64, error) {
 }
 
 func (s *Store) UpdateTransaction(t Transaction) error {
+	months, rate := normInstallment(t)
 	_, err := s.exec(`
 UPDATE transactions SET date=?, amount=?, direction=?, merchant=?, memo=?,
-	member_id=?, category_id=?, payment_method_id=?, auto_classified=?, exclude_perf=?, paid_at=?
+	member_id=?, category_id=?, payment_method_id=?, auto_classified=?, exclude_perf=?, paid_at=?,
+	installment_months=?, installment_rate_bp=?
 WHERE id=?`,
 		t.Date, t.Amount, t.Direction, strings.TrimSpace(t.Merchant), t.Memo,
 		nullableID(t.MemberID), nullableID(t.CategoryID), nullableID(t.PaymentMethodID),
-		boolToInt(t.AutoClassified), boolToInt(t.ExcludePerf), strings.TrimSpace(t.PaidAt), t.ID)
+		boolToInt(t.AutoClassified), boolToInt(t.ExcludePerf), strings.TrimSpace(t.PaidAt),
+		months, rate, t.ID)
 	return err
 }
 

@@ -503,6 +503,9 @@ func (a *App) AddTransaction(t store.Transaction) (int64, error) {
 	if t.Date == "" || t.Amount <= 0 {
 		return 0, fmt.Errorf("날짜와 금액(양수)은 필수입니다")
 	}
+	if err := store.ValidateInstallment(t); err != nil {
+		return 0, err
+	}
 	t.Source = "manual"
 
 	rule, err := a.cl.Match(t.Merchant, t.Amount)
@@ -541,6 +544,9 @@ func (a *App) ClassifyTransaction(t store.Transaction) error {
 	if err := a.ensure(); err != nil {
 		return err
 	}
+	if err := store.ValidateInstallment(t); err != nil {
+		return err
+	}
 	t.AutoClassified = false
 	if err := a.st.UpdateTransaction(t); err != nil {
 		logIf("ClassifyTransaction", err)
@@ -552,6 +558,9 @@ func (a *App) ClassifyTransaction(t store.Transaction) error {
 
 func (a *App) UpdateTransaction(t store.Transaction) error {
 	if err := a.ensure(); err != nil {
+		return err
+	}
+	if err := store.ValidateInstallment(t); err != nil {
 		return err
 	}
 	err := a.st.UpdateTransaction(t)
@@ -888,6 +897,15 @@ func (a *App) GetCardBreakdown(pmID int64, start, end string) (store.CardBreakdo
 		return store.CardBreakdown{}, err
 	}
 	return a.st.CardBreakdown(pmID, start, end)
+}
+
+// GetCardBillTransactions 는 카드 청구서 한 장(이용기간 start~end)에 들어가는 거래.
+// 할부 건은 이 기간에 걸친 회차와 그 금액(installmentSeq·billAmount)이 채워진다.
+func (a *App) GetCardBillTransactions(pmID int64, start, end string) ([]store.Transaction, error) {
+	if err := a.ensure(); err != nil {
+		return nil, err
+	}
+	return a.st.CardBillTransactions(pmID, start, end)
 }
 
 // ---- 규칙 / 집계 ----

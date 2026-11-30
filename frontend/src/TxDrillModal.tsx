@@ -24,12 +24,15 @@ const FIRST_DIR: Record<SortKey, SortDir> = {
   payment: "asc",
 };
 
+// 카드 청구서 상세(자금 계획)에서 온 할부 건은 이 청구서에 들어간 회차 금액을, 그 밖에는 거래 금액을 쓴다.
+const shownAmount = (t: store.Transaction) => (t.installmentSeq > 0 ? t.billAmount : t.amount);
+
 const sortValue = (t: store.Transaction, k: SortKey): string | number => {
   switch (k) {
     case "date":
       return t.date;
     case "amount":
-      return t.amount;
+      return shownAmount(t);
     case "merchant":
       return t.merchant;
     case "category":
@@ -70,7 +73,7 @@ export default function TxDrillModal({
   const prev = active > 0 ? values[active - 1] : 0;
   const delta =
     active > 0 && prev > 0 ? Math.round(((values[active] - prev) / prev) * 100) : null;
-  const sum = txs.reduce((s, t) => s + t.amount, 0);
+  const sum = txs.reduce((s, t) => s + shownAmount(t), 0);
 
   const [sort, setSort] = useState<{ key: SortKey; dir: SortDir }>({ key: "date", dir: "desc" });
   const sorted = useMemo(() => {
@@ -217,6 +220,13 @@ export default function TxDrillModal({
                         <td className="num whitespace-nowrap py-2.5 pr-3">{t.date}</td>
                         <td className="px-3 py-2.5">
                           {t.merchant}
+                          {t.installmentMonths > 0 && (
+                            <span className="badge ml-1.5 bg-orange-500/10 text-orange-300">
+                              {t.installmentSeq > 0
+                                ? `할부 ${t.installmentSeq}/${t.installmentMonths}회차`
+                                : `할부 ${t.installmentMonths}개월`}
+                            </span>
+                          )}
                           {t.memo && <span className="text-xs text-zinc-500"> · {t.memo}</span>}
                         </td>
                         <td className="whitespace-nowrap px-3 py-2.5">
@@ -229,7 +239,10 @@ export default function TxDrillModal({
                           {t.paymentMethodName || <span className="text-zinc-500">미지정</span>}
                         </td>
                         <td className="num whitespace-nowrap px-3 py-2.5 text-right font-medium text-rose-300">
-                          {won(t.amount)}
+                          {won(shownAmount(t))}
+                          {t.installmentSeq > 0 && (
+                            <div className="text-[11px] font-normal text-zinc-500">전체 {won(t.amount)}</div>
+                          )}
                         </td>
                         <td className="py-2.5 pl-3 text-right">
                           <button

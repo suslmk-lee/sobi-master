@@ -579,6 +579,17 @@ export default function CardsPage({ reloadRefs, refs }: { reloadRefs: () => void
                 </p>
               )}
 
+              {st.installmentLeft > 0 && (
+                <p
+                  className="label-mono mt-2 whitespace-normal"
+                  title="아직 출금되지 않은 할부 회차 합계. 미리 갚은(납부일을 적은) 할부는 빠집니다."
+                >
+                  남은 할부 <span className="num text-orange-300">{won(st.installmentLeft)}</span>
+                  {" "}· <span className="num">{st.installmentCount}</span>건 ·{" "}
+                  <span className="num">{st.installmentLast.slice(0, 7).replace("-", ".")}</span> 출금까지
+                </p>
+              )}
+
               {/* 대표 혜택 두 줄만 미리보기 — 전체는 카드를 눌러서 본다 */}
               {cardBenefits.length > 0 && (
                 <div className="mt-3 flex flex-wrap items-center gap-1.5">

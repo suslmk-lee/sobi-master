@@ -100,6 +100,10 @@ type CardStatus struct {
 	Excluded    int64         `json:"excluded"`  // 같은 기간 중 실적 제외로 표시된 결제 합계
 	Remaining   int64         `json:"remaining"` // 한도까지 남은 금액 (달성 시 0)
 	Achieved    bool          `json:"achieved"`  // 실적한도 충족 여부
+	// 할부: 아직 출금되지 않은 회차 합계(선결제분 제외)와 그 할부 건수, 마지막 회차 출금 예정일.
+	InstallmentLeft  int64  `json:"installmentLeft"`
+	InstallmentCount int    `json:"installmentCount"`
+	InstallmentLast  string `json:"installmentLast"`
 }
 
 // CardBreakdown 은 특정 카드의 기간 내 지출 분석.
@@ -126,6 +130,15 @@ type Transaction struct {
 	// PaidAt: 이 결제에 대한 카드대금을 갚은 날("YYYY-MM-DD", 빈 값이면 미납부).
 	// 기한 내 납부 시 추가 캐시백을 주는 카드의 판정에 쓴다.
 	PaidAt string `json:"paidAt"`
+	// InstallmentMonths: 카드 할부 개월 수(0 = 일시불). 지출 통계에는 산 날 전액이 들어가고,
+	// 카드 청구만 회차별로 나눈다. InstallmentRateBP: 연 할부수수료율(bp, 0 = 무이자).
+	InstallmentMonths int `json:"installmentMonths"`
+	InstallmentRateBP int `json:"installmentRateBp"`
+	// 카드 청구서 상세(CardBillTransactions)에서만 채운다: 이 청구서에 들어간 회차(1부터, 일시불 0),
+	// 이 청구서에 들어간 금액(일시불은 Amount, 할부는 그 회차 원금+수수료), 그 금액을 이미 갚았는지.
+	InstallmentSeq int   `json:"installmentSeq"`
+	BillAmount     int64 `json:"billAmount"`
+	BillPrepaid    bool  `json:"billPrepaid"`
 	// 조회 편의용 조인 결과
 	MemberName        string `json:"memberName"`
 	CategoryName      string `json:"categoryName"`
@@ -236,6 +249,8 @@ type CardBill struct {
 	Due         int64  `json:"due"`         // 결제일에 빠질 금액 = Total - Prepaid (지금까지 기준)
 	Projected   int64  `json:"projected"`   // 기간이 열려 있으면 기간 끝까지의 예상 청구액, 닫혔으면 Due 와 같음
 	TxCount     int    `json:"txCount"`
+	// Installment: Due 중 할부 회차분(선결제 제외). 할부 건은 산 날 전액이 아니라 회차 금액만 청구된다.
+	Installment int64 `json:"installment"`
 	// 예상분(Projected − Due)의 근거: 최근 AvgDays 일 일평균 × 남은 RemainDays 일. 예상분이 없으면 둘 다 0.
 	AvgDays    int `json:"avgDays"`
 	RemainDays int `json:"remainDays"`

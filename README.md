@@ -188,6 +188,17 @@ docker stop sobi-test-pg
   bulk bar. Excluded charges are left out of card performance and
   pace only; they still count in every normal expense statistic, and the card widgets show the
   excluded total so the numbers reconcile.
+- **Installment (할부)**: a card expense can be split into 2–36 monthly installments, with an
+  optional annual fee rate (blank = interest-free), from the add/edit dialog. The transaction stays
+  one row on the purchase date, so **spending stats, budgets, waste rate and card performance count
+  the full amount on the purchase date**. Only card billing is split: the first installment lands in
+  the billing period containing the purchase, each later one in the next period. The principal
+  remainder goes on the first installment; the fee is approximated as remaining principal × rate ÷ 12
+  (may differ from the issuer by a few hundred won). Cash-plan card bills and bill details use the
+  installment amounts, the Cards tab shows each card's remaining installments and final month, and
+  the recent-spending pace used to project open bills leaves installments out so nothing is counted
+  twice. Setting a paid date on an installment purchase treats all installments still due on or
+  after that date as prepaid.
 - **Card benefit**: reference material copied from the issuer's own page. Pick a card in the Cards
   tab and you get its annual fee (domestic/overseas) and prior-month spending requirement plus a
   table of `area / kind (points, discount, service) / rate / monthly cap / note`, editable and
