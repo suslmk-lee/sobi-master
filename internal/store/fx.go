@@ -92,6 +92,9 @@ const (
 	FxOpening = "opening" // 처음 잔고(앱을 쓰기 전부터 있던 외화) — 통장에서 빠진 돈으로 보지 않는다
 	FxDaily   = "daily"   // 매일 모으기 자동 기록
 	FxTarget  = "target"  // 목표 환율 매수 자동 기록
+	// FxAdjust 는 금액 맞추기: 실제 잔고와의 차이(해외에서 쓴 외화, 이자 등)를 평균 환율로 넣은 것.
+	// 통장에서 오간 원화도, 사고판 손익도 아니라 자금 계획·산/판 원화·판 외화 손익에서 뺀다.
+	FxAdjust = "adjust"
 )
 
 const fxSchema = `
@@ -417,6 +420,47 @@ func (s *Store) DeleteFxTrade(id int64) error {
 	return err
 }
 
+// AdjustFxHolding 은 date 에 cur 를 실제로 actual(최소 단위)만큼 가지고 있다고 맞춘다: 그날까지 기록한 보유량과의
+// 차이를 금액 맞추기(FxAdjust) 한 건으로 넣는다. 환율은 그날의 평균 매입 환율이라 평균 환율·손익이 바뀌지 않는다
+// (가진 것이 없으면 그날 환율). 차이가 없으면 오류.
+func (s *Store) AdjustFxHolding(cur, date string, actual int64, memo string) (FxTrade, error) {
+	if actual < 0 {
+		return FxTrade{}, fmt.Errorf("보유 금액은 0 이상이어야 합니다")
+	}
+	all, err := s.ListFxTrades()
+	if err != nil {
+		return FxTrade{}, err
+	}
+	rates, err := s.fxRateBook()
+	if err != nil {
+		return FxTrade{}, err
+	}
+	var upto []FxTrade
+	for _, t := range all {
+		if t.Date <= date {
+			upto = append(upto, t)
+		}
+	}
+	var held int64
+	var rate float64
+	if p := buildFxPositions(upto, rates)[cur]; p != nil {
+		held, rate = p.Amount, p.AvgRate
+	}
+	if actual == held {
+		return FxTrade{}, fmt.Errorf("기록한 보유 금액과 같습니다")
+	}
+	if held <= 0 || rate <= 0 {
+		if rate, _, _ = rates.on(cur, date); rate <= 0 {
+			return FxTrade{}, fmt.Errorf("%s 환율을 몰라 맞출 수 없습니다. 환율을 먼저 받아 주세요", cur)
+		}
+	}
+	t := FxTrade{Date: date, Currency: cur, Side: "buy", Amount: actual - held, Rate: rate, Source: FxAdjust, Memo: memo}
+	if t.Amount < 0 {
+		t.Side, t.Amount = "sell", -t.Amount
+	}
+	return s.SaveFxTrade(t)
+}
+
 // ---- 계획 ----
 
 const fxPlanCols = `id, kind, currency, unit, amount, target_rate, repeating, weekdays_only, start_date, end_date, active, last_run, done_at, memo`
@@ -699,13 +743,18 @@ func buildFxPositions(trades []FxTrade, rates fxRateBook) map[string]*FxPosition
 			out[t.Currency] = p
 		}
 		p.Trades++
+		adjust := t.Source == FxAdjust
 		if t.Side == "buy" {
 			p.Amount += t.Amount
 			p.Cost += t.KRW
-			p.Bought += t.KRW
+			if !adjust {
+				p.Bought += t.KRW
+			}
 			continue
 		}
-		p.Sold += t.KRW
+		if !adjust {
+			p.Sold += t.KRW
+		}
 		if p.Amount <= 0 {
 			continue
 		}
@@ -714,7 +763,9 @@ func buildFxPositions(trades []FxTrade, rates fxRateBook) map[string]*FxPosition
 			sell = p.Amount
 		}
 		costOut := int64(math.Round(float64(p.Cost) * float64(sell) / float64(p.Amount)))
-		p.Realized += t.KRW - costOut
+		if !adjust {
+			p.Realized += t.KRW - costOut
+		}
 		p.Cost -= costOut
 		p.Amount -= sell
 	}
@@ -855,7 +906,7 @@ func (s *Store) fxNetSpent(asOf, today string) (int64, error) {
 	err := s.queryRow(`
 SELECT COALESCE(SUM(krw) FILTER (WHERE side='buy' AND source <> 'opening'), 0),
        COALESCE(SUM(krw) FILTER (WHERE side='sell'), 0)
-FROM fx_trades WHERE date > ? AND date <= ?`, asOf, today).Scan(&buy, &sell)
+FROM fx_trades WHERE date > ? AND date <= ? AND source <> 'adjust'`, asOf, today).Scan(&buy, &sell)
 	return buy - sell, err
 }
 

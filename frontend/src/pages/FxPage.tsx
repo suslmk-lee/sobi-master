@@ -1,5 +1,6 @@
 import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import {
+  AdjustFxHolding,
   DeleteFxPlan,
   DeleteFxTrade,
   GetFxOverview,
@@ -90,6 +91,7 @@ const SOURCE_LABEL: Record<string, string> = {
   opening: "처음 잔고",
   daily: "매일 모으기",
   target: "목표 환율",
+  adjust: "금액 맞추기",
 };
 
 function CurrencySelect({ value, onChange, list }: { value: string; onChange: (v: string) => void; list: Cur[] }) {
@@ -275,6 +277,76 @@ function TradeModal({
       <div className="mt-4 flex justify-end gap-2">
         <button type="button" className="btn-ghost" onClick={onClose}>취소</button>
         <button type="submit" className="btn-primary" disabled={busy}>{trade ? "저장" : "기록"}</button>
+      </div>
+    </Modal>
+  );
+}
+
+// ---------- 금액 맞추기 ----------
+// 실제 통장 잔고를 넣으면 기록과의 차이를 한 건으로 넣는다(해외에서 쓴 외화, 이자 등).
+function AdjustModal({ ov, code, onClose, onSaved }: { ov: store.FxOverview; code: string; onClose: () => void; onSaved: () => void }) {
+  const c = ov.currencies.find((x) => x.code === code);
+  const held = ov.positions.find((p) => p.currency === code)?.amount ?? 0;
+  const [amount, setAmount] = useState(c ? fxInputOf(c, held) : "");
+  const [memo, setMemo] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const actual = parseFxInput(c, amount);
+  const diff = actual - held;
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setErr("");
+    if (amount.trim() === "") return setErr("실제 보유 금액을 입력하세요.");
+    if (diff === 0) return setErr("기록한 보유 금액과 같습니다.");
+    setBusy(true);
+    try {
+      await AdjustFxHolding(code, actual, memo);
+      onSaved();
+      onClose();
+    } catch (e: any) {
+      setErr(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal title={`${c?.name ?? code} 금액 맞추기`} icon={RefreshCw} onClose={onClose} onSubmit={submit}>
+      <p className="mb-4 text-xs leading-relaxed text-zinc-400">
+        토스뱅크 외화통장에 실제로 있는 금액을 넣으면, 해외에서 쓴 외화나 이자처럼 기록하지 않은 차이를 오늘 날짜로 한 번에
+        맞춥니다. 평균 환율 그대로 넣어서 손익은 바뀌지 않고, 통장에서 오간 원화가 아니라 자금 계획에도 들어가지 않습니다.
+      </p>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <Field label="기록한 보유">
+          <div className="num input-field !bg-transparent text-zinc-300">{c ? fxText(c, held) : "-"}</div>
+        </Field>
+        <Field label="실제 보유">
+          <div className="flex items-center gap-2">
+            <input
+              className="input-field num"
+              inputMode="decimal"
+              autoFocus
+              value={amount}
+              onChange={(e) => setAmount(formatFxInput(c, e.target.value))}
+            />
+            <span className="text-sm text-zinc-400">{code}</span>
+          </div>
+          {c && diff !== 0 && (
+            <span className={`num mt-1 block text-xs ${diff < 0 ? "text-rose-300" : "text-emerald-300"}`}>
+              {diff < 0 ? "−" : "+"}
+              {fxText(c, Math.abs(diff))} 맞춤
+            </span>
+          )}
+        </Field>
+        <Field label="메모" className="sm:col-span-2">
+          <input className="input-field" placeholder="예: 여행에서 씀" value={memo} onChange={(e) => setMemo(e.target.value)} />
+        </Field>
+      </div>
+      {err && <p className="mt-3 text-sm text-rose-300">{err}</p>}
+      <div className="mt-4 flex justify-end gap-2">
+        <button type="button" className="btn-ghost" onClick={onClose}>취소</button>
+        <button type="submit" className="btn-primary" disabled={busy}>맞추기</button>
       </div>
     </Modal>
   );
@@ -504,6 +576,7 @@ function planText(c: Cur, p: store.FxPlan, st: store.FxPlanStatus): { head: stri
 type ModalState =
   | { t: "trade"; trade: store.FxTrade | null; currency: string; mode: TradeMode }
   | { t: "plan"; plan: store.FxPlan | null }
+  | { t: "adjust"; currency: string }
   | null;
 
 const TRADES_PAGE = 30;
@@ -693,6 +766,13 @@ export default function FxPage() {
                       <div className="flex shrink-0 gap-1">
                         <button className="btn-ghost !px-2.5 !py-1 text-xs" onClick={() => openTrade(p.currency, "buy")}>사기</button>
                         <button className="btn-ghost !px-2.5 !py-1 text-xs" onClick={() => openTrade(p.currency, "sell")} disabled={p.amount <= 0}>팔기</button>
+                        <button
+                          className="btn-ghost !px-2.5 !py-1 text-xs"
+                          title="통장의 실제 잔고에 맞추기"
+                          onClick={() => setModal({ t: "adjust", currency: p.currency })}
+                        >
+                          맞추기
+                        </button>
                       </div>
                     </div>
                     <div className="num mt-3 text-2xl font-semibold text-white">{fxText(c, p.amount)}</div>
@@ -870,14 +950,18 @@ export default function FxPage() {
                           <span className="num text-sm text-zinc-300">{t.date}</span>
                           <span
                             className={`badge ${
-                              t.source === "opening"
+                              t.source === "opening" || t.source === "adjust"
                                 ? "bg-white/[0.06] text-zinc-300"
                                 : t.side === "sell"
                                 ? "bg-sky-500/15 text-sky-300"
                                 : "bg-rose-500/10 text-rose-300"
                             }`}
                           >
-                            {t.source === "opening" ? "처음 잔고" : t.side === "sell" ? "팔기" : "사기"}
+                            {t.source === "opening" || t.source === "adjust"
+                              ? SOURCE_LABEL[t.source]
+                              : t.side === "sell"
+                              ? "팔기"
+                              : "사기"}
                           </span>
                           {(t.source === "daily" || t.source === "target") && (
                             <span className="badge bg-amber-500/10 text-amber-300" title={planName || SOURCE_LABEL[t.source]}>
@@ -885,7 +969,10 @@ export default function FxPage() {
                               {t.estimated ? " · 추정" : ""}
                             </span>
                           )}
-                          <span className="num text-sm font-medium text-white">{fxText(c, t.amount)}</span>
+                          <span className="num text-sm font-medium text-white">
+                            {t.source === "adjust" ? (t.side === "sell" ? "−" : "+") : ""}
+                            {fxText(c, t.amount)}
+                          </span>
                         </div>
                         <div className="label-mono num mt-1 truncate">
                           {c ? `${rateText(c, t.rate)} / ${unitLabel(c)}` : ""}
@@ -893,8 +980,13 @@ export default function FxPage() {
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
-                        <span className={`num mr-2 text-sm ${t.side === "sell" ? "text-emerald-300" : "text-zinc-200"}`}>
-                          {t.side === "sell" ? "+" : t.source === "opening" ? "" : "−"}
+                        <span
+                          className={`num mr-2 text-sm ${
+                            t.source === "adjust" ? "text-zinc-500" : t.side === "sell" ? "text-emerald-300" : "text-zinc-200"
+                          }`}
+                          title={t.source === "adjust" ? "평균 환율로 본 금액 — 통장에서 오간 돈이 아닙니다" : undefined}
+                        >
+                          {t.source === "opening" || t.source === "adjust" ? "" : t.side === "sell" ? "+" : "−"}
                           {won(t.krw)}
                         </span>
                         <button className="btn-icon" title="수정" aria-label="수정" onClick={() => openTrade(t.currency, t.side as TradeMode, t)}>
@@ -922,6 +1014,7 @@ export default function FxPage() {
         <TradeModal ov={ov} trade={modal.trade} initial={{ currency: modal.currency, mode: modal.mode }} onClose={close} onSaved={load} />
       )}
       {modal?.t === "plan" && ov && <PlanModal ov={ov} plan={modal.plan} onClose={close} onSaved={load} />}
+      {modal?.t === "adjust" && ov && <AdjustModal ov={ov} code={modal.currency} onClose={close} onSaved={load} />}
     </div>
   );
 }

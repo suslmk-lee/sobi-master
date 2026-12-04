@@ -154,6 +154,16 @@ func (a *App) SaveFxTrade(t store.FxTrade) (store.FxTrade, error) {
 	return out, err
 }
 
+// AdjustFxHolding 은 오늘 기준 실제 보유 금액(외화 최소 단위)에 맞춰 차이를 한 건으로 넣는다.
+func (a *App) AdjustFxHolding(currency string, actual int64, memo string) (store.FxTrade, error) {
+	if err := a.ensure(); err != nil {
+		return store.FxTrade{}, err
+	}
+	out, err := a.st.AdjustFxHolding(currency, time.Now().Format("2006-01-02"), actual, memo)
+	logIf("AdjustFxHolding", err)
+	return out, err
+}
+
 func (a *App) DeleteFxTrade(id int64) error {
 	if err := a.ensure(); err != nil {
 		return err
