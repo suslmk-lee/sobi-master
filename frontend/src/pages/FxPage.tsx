@@ -283,25 +283,51 @@ function TradeModal({
 }
 
 // ---------- 금액 맞추기 ----------
-// 실제 통장 잔고를 넣으면 기록과의 차이를 한 건으로 넣는다(해외에서 쓴 외화, 이자 등).
+// 실제 통장 잔고와 평균 환율(또는 손익)을 넣으면 기록과의 차이를 한 건으로 넣는다(해외에서 쓴 외화, 이자 등).
+// 평균 환율과 손익은 하나를 넣으면 나머지를 지금 환율로 계산한다.
+const formatSignedWon = (s: string) => {
+  const neg = /^\s*[-−]/.test(s);
+  const digits = formatAmount(s);
+  return neg ? `-${digits}` : digits;
+};
+const parseSignedWon = (s: string) => (/^\s*[-−]/.test(s) ? -1 : 1) * (parseAmount(s) || 0);
+
 function AdjustModal({ ov, code, onClose, onSaved }: { ov: store.FxOverview; code: string; onClose: () => void; onSaved: () => void }) {
   const c = ov.currencies.find((x) => x.code === code);
-  const held = ov.positions.find((p) => p.currency === code)?.amount ?? 0;
+  const pos = ov.positions.find((p) => p.currency === code);
+  const held = pos?.amount ?? 0;
+  const heldAvg = pos?.avgRate ?? 0;
+  const nowRate = pos?.rate || ov.rates.find((r) => r.currency === code)?.rate || 0;
   const [amount, setAmount] = useState(c ? fxInputOf(c, held) : "");
+  const [avgIn, setAvgIn] = useState(c ? rateInputOf(c, heldAvg) : "");
+  const [pnlIn, setPnlIn] = useState<string | null>(null); // 손익을 직접 고치는 중이면 그 글자
   const [memo, setMemo] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const actual = parseFxInput(c, amount);
   const diff = actual - held;
+  const actualMajor = c ? major(c, actual) : 0;
+  const value = Math.round(actualMajor * nowRate);
+  const avg = parseRateInput(c, avgIn);
+  const pnl = value - Math.round(actualMajor * avg);
+  // 화면에 보이는 자리(소수 둘째)까지 같으면 평균 환율은 그대로 둔다 — 반올림으로 원가가 흔들리지 않게
+  const avgChanged = !!c && Math.abs(avg - heldAvg) * c.unit >= 0.005;
+
+  const changePnl = (s: string) => {
+    const v = formatSignedWon(s);
+    setPnlIn(v);
+    if (c && actualMajor > 0 && nowRate > 0) setAvgIn(rateInputOf(c, (value - parseSignedWon(v)) / actualMajor));
+  };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setErr("");
     if (amount.trim() === "") return setErr("실제 보유 금액을 입력하세요.");
-    if (diff === 0) return setErr("기록한 보유 금액과 같습니다.");
+    if (diff === 0 && !avgChanged) return setErr("기록한 보유 금액·평균 환율과 같습니다.");
+    if (actual > 0 && avg <= 0) return setErr("평균 환율을 입력하세요.");
     setBusy(true);
     try {
-      await AdjustFxHolding(code, actual, memo);
+      await AdjustFxHolding(code, actual, avgChanged ? avg : 0, memo);
       onSaved();
       onClose();
     } catch (e: any) {
@@ -314,8 +340,8 @@ function AdjustModal({ ov, code, onClose, onSaved }: { ov: store.FxOverview; cod
   return (
     <Modal title={`${c?.name ?? code} 금액 맞추기`} icon={RefreshCw} onClose={onClose} onSubmit={submit}>
       <p className="mb-4 text-xs leading-relaxed text-zinc-400">
-        토스뱅크 외화통장에 실제로 있는 금액을 넣으면, 해외에서 쓴 외화나 이자처럼 기록하지 않은 차이를 오늘 날짜로 한 번에
-        맞춥니다. 평균 환율 그대로 넣어서 손익은 바뀌지 않고, 통장에서 오간 원화가 아니라 자금 계획에도 들어가지 않습니다.
+        토스뱅크 외화통장의 실제 금액과 평균 환율(또는 손익)을 넣으면, 해외에서 쓴 외화나 이자처럼 기록하지 않은 차이를 오늘
+        날짜로 한 번에 맞춥니다. 통장에서 오간 원화가 아니라 자금 계획에는 들어가지 않고, 판 외화 손익도 바뀌지 않습니다.
       </p>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Field label="기록한 보유">
@@ -338,6 +364,38 @@ function AdjustModal({ ov, code, onClose, onSaved }: { ov: store.FxOverview; cod
               {fxText(c, Math.abs(diff))} 맞춤
             </span>
           )}
+        </Field>
+        <Field label={`평균 환율 (${c ? unitLabel(c) : ""}당)`}>
+          <div className="flex items-center gap-2">
+            <input
+              className="input-field num"
+              inputMode="decimal"
+              value={avgIn}
+              onChange={(e) => {
+                setAvgIn(formatRateInput(e.target.value));
+                setPnlIn(null);
+              }}
+            />
+            <span className="text-sm text-zinc-400">원</span>
+          </div>
+          {c && heldAvg > 0 && (
+            <span className="label-mono mt-1 block">기록 {rateText(c, heldAvg)}{avgChanged ? " → 바꿈" : ""}</span>
+          )}
+        </Field>
+        <Field label="평가 손익">
+          <div className="flex items-center gap-2">
+            <input
+              className="input-field num"
+              inputMode="numeric"
+              disabled={nowRate <= 0 || actual <= 0}
+              value={pnlIn ?? (nowRate > 0 && actual > 0 ? formatSignedWon(String(pnl)) : "")}
+              onChange={(e) => changePnl(e.target.value)}
+            />
+            <span className="text-sm text-zinc-400">원</span>
+          </div>
+          <span className="label-mono mt-1 block whitespace-normal">
+            {nowRate > 0 && c ? `지금 환율 ${rateText(c, nowRate)} 기준 · 넣으면 평균 환율을 계산합니다` : "환율을 몰라 손익으로는 맞출 수 없습니다"}
+          </span>
         </Field>
         <Field label="메모" className="sm:col-span-2">
           <input className="input-field" placeholder="예: 여행에서 씀" value={memo} onChange={(e) => setMemo(e.target.value)} />
@@ -970,28 +1028,31 @@ export default function FxPage() {
                             </span>
                           )}
                           <span className="num text-sm font-medium text-white">
-                            {t.source === "adjust" ? (t.side === "sell" ? "−" : "+") : ""}
-                            {fxText(c, t.amount)}
+                            {t.source === "adjust"
+                              ? t.amount === 0
+                                ? "보유량 그대로"
+                                : `${t.side === "sell" ? "−" : "+"}${fxText(c, t.amount)}`
+                              : fxText(c, t.amount)}
                           </span>
                         </div>
                         <div className="label-mono num mt-1 truncate">
-                          {c ? `${rateText(c, t.rate)} / ${unitLabel(c)}` : ""}
+                          {c ? `${t.source === "adjust" ? "평균 " : ""}${rateText(c, t.rate)} / ${unitLabel(c)}` : ""}
                           {t.memo ? ` · ${t.memo}` : ""}
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
-                        <span
-                          className={`num mr-2 text-sm ${
-                            t.source === "adjust" ? "text-zinc-500" : t.side === "sell" ? "text-emerald-300" : "text-zinc-200"
-                          }`}
-                          title={t.source === "adjust" ? "평균 환율로 본 금액 — 통장에서 오간 돈이 아닙니다" : undefined}
-                        >
-                          {t.source === "opening" || t.source === "adjust" ? "" : t.side === "sell" ? "+" : "−"}
-                          {won(t.krw)}
-                        </span>
-                        <button className="btn-icon" title="수정" aria-label="수정" onClick={() => openTrade(t.currency, t.side as TradeMode, t)}>
-                          <Pencil className="h-4 w-4" />
-                        </button>
+                        {/* 금액 맞추기는 통장에서 오간 원화가 없다 — 원화 금액도, 사기·팔기 수정 창도 맞지 않아 지우기만 둔다 */}
+                        {t.source !== "adjust" && (
+                          <>
+                            <span className={`num mr-2 text-sm ${t.side === "sell" ? "text-emerald-300" : "text-zinc-200"}`}>
+                              {t.source === "opening" ? "" : t.side === "sell" ? "+" : "−"}
+                              {won(t.krw)}
+                            </span>
+                            <button className="btn-icon" title="수정" aria-label="수정" onClick={() => openTrade(t.currency, t.side as TradeMode, t)}>
+                              <Pencil className="h-4 w-4" />
+                            </button>
+                          </>
+                        )}
                         <button className="btn-icon hover:!text-rose-300" title="삭제" aria-label="삭제" onClick={() => removeTrade(t)}>
                           <Trash2 className="h-4 w-4" />
                         </button>

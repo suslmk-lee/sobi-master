@@ -92,8 +92,9 @@ const (
 	FxOpening = "opening" // 처음 잔고(앱을 쓰기 전부터 있던 외화) — 통장에서 빠진 돈으로 보지 않는다
 	FxDaily   = "daily"   // 매일 모으기 자동 기록
 	FxTarget  = "target"  // 목표 환율 매수 자동 기록
-	// FxAdjust 는 금액 맞추기: 실제 잔고와의 차이(해외에서 쓴 외화, 이자 등)를 평균 환율로 넣은 것.
-	// 통장에서 오간 원화도, 사고판 손익도 아니라 자금 계획·산/판 원화·판 외화 손익에서 뺀다.
+	// FxAdjust 는 금액 맞추기: 보유량을 실제 잔고에 맞추고(해외에서 쓴 외화, 이자 등) 원가를 Rate(실제 평균 환율)로
+	// 다시 잡는다. Amount 는 보유량 차이(0 이면 평균 환율만 맞춤). 통장에서 오간 원화도, 사고판 손익도 아니라
+	// 자금 계획·산/판 원화·판 외화 손익에서 뺀다.
 	FxAdjust = "adjust"
 )
 
@@ -336,10 +337,11 @@ func (s *Store) SaveFxTrade(t FxTrade) (FxTrade, error) {
 	if t.Source == FxOpening && t.Side != "buy" {
 		return t, fmt.Errorf("처음 잔고는 가진 외화로만 넣습니다")
 	}
-	if t.Amount <= 0 {
+	// 금액 맞추기는 보유량은 그대로 두고 평균 환율(손익)만 맞추는 0 도 된다
+	if t.Amount < 0 || (t.Amount == 0 && t.Source != FxAdjust) {
 		return t, fmt.Errorf("외화 금액을 입력하세요")
 	}
-	if t.Rate <= 0 && t.KRW > 0 {
+	if t.Rate <= 0 && t.KRW > 0 && t.Amount > 0 {
 		t.Rate = float64(t.KRW) / fxMajor(c, t.Amount)
 	}
 	if t.Rate <= 0 {
@@ -420,12 +422,16 @@ func (s *Store) DeleteFxTrade(id int64) error {
 	return err
 }
 
-// AdjustFxHolding 은 date 에 cur 를 실제로 actual(최소 단위)만큼 가지고 있다고 맞춘다: 그날까지 기록한 보유량과의
-// 차이를 금액 맞추기(FxAdjust) 한 건으로 넣는다. 환율은 그날의 평균 매입 환율이라 평균 환율·손익이 바뀌지 않는다
-// (가진 것이 없으면 그날 환율). 차이가 없으면 오류.
-func (s *Store) AdjustFxHolding(cur, date string, actual int64, memo string) (FxTrade, error) {
-	if actual < 0 {
-		return FxTrade{}, fmt.Errorf("보유 금액은 0 이상이어야 합니다")
+// AdjustFxHolding 은 date 에 cur 를 실제로 actual(최소 단위)만큼, 평균 환율 avgRate 로 가지고 있다고 맞춘다:
+// 그날까지 기록한 보유량과의 차이를 금액 맞추기(FxAdjust) 한 건으로 넣고, 원가를 avgRate 로 다시 잡아 손익도 맞춘다.
+// avgRate 가 0 이면 지금 평균 환율 그대로(가진 것이 없으면 그날 환율). 바뀌는 것이 없으면 오류.
+func (s *Store) AdjustFxHolding(cur, date string, actual int64, avgRate float64, memo string) (FxTrade, error) {
+	c, ok := FxCurrencyOf(cur)
+	if !ok {
+		return FxTrade{}, fmt.Errorf("모을 수 없는 통화입니다: %s", cur)
+	}
+	if actual < 0 || avgRate < 0 {
+		return FxTrade{}, fmt.Errorf("보유 금액과 평균 환율은 0 이상이어야 합니다")
 	}
 	all, err := s.ListFxTrades()
 	if err != nil {
@@ -446,15 +452,21 @@ func (s *Store) AdjustFxHolding(cur, date string, actual int64, memo string) (Fx
 	if p := buildFxPositions(upto, rates)[cur]; p != nil {
 		held, rate = p.Amount, p.AvgRate
 	}
-	if actual == held {
-		return FxTrade{}, fmt.Errorf("기록한 보유 금액과 같습니다")
+	target := avgRate
+	if target <= 0 {
+		target = rate
 	}
-	if held <= 0 || rate <= 0 {
-		if rate, _, _ = rates.on(cur, date); rate <= 0 {
+	// 평균 환율이 0.005원 안쪽으로 같으면 같은 것으로 본다(화면은 소수 둘째 자리까지 넣는다)
+	if actual == held && math.Abs(target-rate) < 0.005 {
+		return FxTrade{}, fmt.Errorf("기록한 보유 금액·평균 환율과 같습니다")
+	}
+	if target <= 0 {
+		if target, _, _ = rates.on(cur, date); target <= 0 {
 			return FxTrade{}, fmt.Errorf("%s 환율을 몰라 맞출 수 없습니다. 환율을 먼저 받아 주세요", cur)
 		}
 	}
-	t := FxTrade{Date: date, Currency: cur, Side: "buy", Amount: actual - held, Rate: rate, Source: FxAdjust, Memo: memo}
+	t := FxTrade{Date: date, Currency: cur, Side: "buy", Amount: actual - held, Rate: target,
+		KRW: fxKRW(c, actual, target), Source: FxAdjust, Memo: memo}
 	if t.Amount < 0 {
 		t.Side, t.Amount = "sell", -t.Amount
 	}
@@ -743,18 +755,24 @@ func buildFxPositions(trades []FxTrade, rates fxRateBook) map[string]*FxPosition
 			out[t.Currency] = p
 		}
 		p.Trades++
-		adjust := t.Source == FxAdjust
+		if t.Source == FxAdjust {
+			// 금액 맞추기: 보유량을 실제에 맞추고 원가를 그 기록의 평균 환율로 다시 잡는다(손익도 실제에 맞춘다)
+			if t.Side == "buy" {
+				p.Amount += t.Amount
+			} else {
+				p.Amount -= min(t.Amount, p.Amount)
+			}
+			c, _ := FxCurrencyOf(t.Currency)
+			p.Cost = fxKRW(c, p.Amount, t.Rate)
+			continue
+		}
 		if t.Side == "buy" {
 			p.Amount += t.Amount
 			p.Cost += t.KRW
-			if !adjust {
-				p.Bought += t.KRW
-			}
+			p.Bought += t.KRW
 			continue
 		}
-		if !adjust {
-			p.Sold += t.KRW
-		}
+		p.Sold += t.KRW
 		if p.Amount <= 0 {
 			continue
 		}
@@ -763,9 +781,7 @@ func buildFxPositions(trades []FxTrade, rates fxRateBook) map[string]*FxPosition
 			sell = p.Amount
 		}
 		costOut := int64(math.Round(float64(p.Cost) * float64(sell) / float64(p.Amount)))
-		if !adjust {
-			p.Realized += t.KRW - costOut
-		}
+		p.Realized += t.KRW - costOut
 		p.Cost -= costOut
 		p.Amount -= sell
 	}
