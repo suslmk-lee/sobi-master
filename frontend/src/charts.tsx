@@ -304,6 +304,24 @@ export function niceMax(v: number): number {
 // 멀티라인 그래프. cumulative=true 면 각 시리즈를 누적합으로 그린다(범례 합계는 원본 합).
 // marker 를 주면 해당 x 위치(1-based)에 점선 세로선을 그린다.
 // 마우스를 올리면 십자선이 가장 가까운 x 에 붙고, 그 x 의 모든 시리즈 값을 툴팁에 보여 준다.
+// 계열 범례: 점 · 이름 · 합계
+function SeriesLegend({ series, color, totals, valueFmt }: { series: LineSeries[]; color: (i: number) => string; totals: number[]; valueFmt: (n: number) => string }) {
+  const tc = useThemeColors();
+  return (
+    <div className="flex flex-wrap gap-x-4 gap-y-1 mb-2 text-[11px]" style={{ color: tc.muted }}>
+      {series.map((s, i) => (
+        <span key={i} className="inline-flex items-center gap-1.5">
+          <LegendDot color={color(i)} /> {s.name}
+          <em className="not-italic num text-zinc-500">{valueFmt(totals[i])}</em>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+// x축 눈금 간격: 칸이 많으면 몇 칸씩 건너뛴다
+const xInterval = (n: number) => (n <= 12 ? 0 : n <= 20 ? 1 : 4);
+
 export function LineChart({
   series,
   xLabels,
@@ -312,6 +330,7 @@ export function LineChart({
   marker,
   showLegend = true,
   valueFmt = won,
+  curve = "monotone",
 }: {
   series: LineSeries[];
   xLabels: string[];
@@ -320,6 +339,8 @@ export function LineChart({
   marker?: { x: number; label?: string };
   showLegend?: boolean;
   valueFmt?: (n: number) => string;
+  // 누적처럼 하루 단위로 뛰는 값은 linear 로 — 곡선은 하루에 쓴 돈이 이틀에 걸쳐 오른 것처럼 보인다
+  curve?: "monotone" | "linear";
 }) {
   const tc = useThemeColors();
   const tick = useAxisTick();
@@ -335,7 +356,7 @@ export function LineChart({
   const totals = series.map((s) => s.values.reduce((a, b) => a + b, 0));
   const hasData = totals.some((t) => t > 0);
   const single = series.length === 1;
-  const interval = n <= 12 ? 0 : n <= 20 ? 1 : 4;
+  const interval = xInterval(n);
 
   const data = xLabels.map((_, i) => {
     const row: Record<string, number> = { i };
@@ -345,16 +366,7 @@ export function LineChart({
 
   return (
     <div>
-      {showLegend && (
-        <div className="flex flex-wrap gap-x-4 gap-y-1 mb-2 text-[11px]" style={{ color: tc.muted }}>
-          {series.map((s, i) => (
-            <span key={i} className="inline-flex items-center gap-1.5">
-              <LegendDot color={color(i)} /> {s.name}
-              <em className="not-italic num text-zinc-500">{valueFmt(totals[i])}</em>
-            </span>
-          ))}
-        </div>
-      )}
+      {showLegend && <SeriesLegend series={series} color={color} totals={totals} valueFmt={valueFmt} />}
       {!hasData ? (
         <ChartEmpty />
       ) : (
@@ -411,7 +423,7 @@ export function LineChart({
                 single ? (
                   <Area
                     key={si}
-                    type="monotone"
+                    type={curve}
                     dataKey={`s${si}`}
                     stroke={color(si)}
                     strokeWidth={1.75}
@@ -428,7 +440,7 @@ export function LineChart({
                 ) : (
                   <Line
                     key={si}
-                    type="monotone"
+                    type={curve}
                     dataKey={`s${si}`}
                     stroke={color(si)}
                     strokeWidth={1.75}
@@ -444,6 +456,78 @@ export function LineChart({
                 )
               )}
             </ComposedChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// 날마다 항목별로 쌓은 막대: 막대 높이는 그날 쓴 돈, 색은 어느 항목(카드·귀속자·카테고리)으로 썼는지.
+// 선을 여러 개 겹치는 것보다 "언제, 무엇으로" 썼는지가 바로 읽힌다.
+export function StackedDayBars({ series, xLabels, height = 300 }: { series: LineSeries[]; xLabels: string[]; height?: number }) {
+  const tc = useThemeColors();
+  const tick = useAxisTick();
+  const color = (i: number) => series[i].color || tc.palette[i] || tc.axis;
+  const totals = series.map((s) => s.values.reduce((a, b) => a + b, 0));
+  const data = xLabels.map((_, i) => {
+    const row: Record<string, number> = { i };
+    series.forEach((s, si) => (row[`s${si}`] = s.values[i] ?? 0));
+    return row;
+  });
+
+  return (
+    <div>
+      <SeriesLegend series={series} color={color} totals={totals} valueFmt={won} />
+      {!totals.some((t) => t > 0) ? (
+        <ChartEmpty />
+      ) : (
+        <div style={{ height }}>
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={data} margin={{ top: 14, right: 16, left: 0, bottom: 0 }} barCategoryGap="22%">
+              <CartesianGrid stroke={tc.grid} strokeOpacity={0.4} vertical={false} />
+              <XAxis
+                dataKey="i"
+                tick={tick}
+                interval={xInterval(xLabels.length)}
+                tickFormatter={(i: number) => xLabels[i] ?? ""}
+                axisLine={{ stroke: tc.grid }}
+                tickLine={false}
+              />
+              <YAxis
+                tick={tick}
+                width={55}
+                axisLine={false}
+                tickLine={false}
+                tickFormatter={compact}
+                tickCount={5}
+                domain={[0, (max: number) => niceMax(Math.max(1, max))]}
+              />
+              <Tooltip
+                cursor={{ fill: tc.grid, fillOpacity: 0.25 }}
+                content={({ active, payload }) => {
+                  if (!active || !payload?.length) return null;
+                  const i = (payload[0].payload as { i: number }).i;
+                  const rows = series
+                    .map((s, si) => ({ color: color(si), name: s.name, v: s.values[i] ?? 0 }))
+                    .filter((r) => r.v > 0)
+                    .sort((a, b) => b.v - a.v);
+                  const sum = rows.reduce((a, r) => a + r.v, 0);
+                  return (
+                    <ChartTip
+                      head={xLabels[i]}
+                      rows={[
+                        ...rows.slice(0, 8).map((r) => ({ color: r.color, value: won(r.v), name: r.name })),
+                        { value: won(sum), name: sum > 0 ? "합계" : "쓴 돈 없음" },
+                      ]}
+                    />
+                  );
+                }}
+              />
+              {series.map((_, si) => (
+                <Bar key={si} dataKey={`s${si}`} stackId="day" fill={color(si)} isAnimationActive={false} />
+              ))}
+            </BarChart>
           </ResponsiveContainer>
         </div>
       )}
