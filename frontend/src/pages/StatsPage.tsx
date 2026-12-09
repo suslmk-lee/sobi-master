@@ -37,7 +37,7 @@ import {
   ListTransactions,
 } from "../../wailsjs/go/main/App";
 import { app, store } from "../../wailsjs/go/models";
-import { categoryOptions, Refs, won } from "../lib";
+import { categoryOptions, Refs, today, won } from "../lib";
 import { cached, refresh } from "../screenCache";
 import MonthPicker from "../MonthPicker";
 import Bars from "../Bars";
@@ -53,6 +53,7 @@ import {
   LineSeries,
   PaceSparkline,
   StackedBars,
+  StackedDayBars,
   TrendChart,
 } from "../charts";
 import { autoColor } from "../PmChip";
@@ -149,7 +150,7 @@ export default function StatsPage({
   const theme = useThemeColors();
   const [view, setView] = useState<View>("overview");
   const [dim, setDim] = useState<Dim>("paymentMethod");
-  const [mode, setMode] = useState<Mode>("cumulative");
+  const [mode, setMode] = useState<Mode>("daily");
 
   const [dimData, setDimData] = useState<Record<string, store.DailyByDimension>>({});
   const [compare, setCompare] = useState<store.CumCompare | null>(null);
@@ -317,13 +318,20 @@ export default function StatsPage({
   // 선택된 차원의 일별 시리즈 → 색 부여 (카드는 지정색/자동색, 그 외는 팔레트)
   const cur = dimData[dim];
   const days = cur?.days ?? 0;
+  // 이번 달은 오늘까지만 그린다 — 오지 않은 날은 0(일별)이거나 평평한 선(누적)이라 폭만 차지한다.
+  // 초순에는 막대가 너무 굵지 않게 최소 7일, 미리 넣어 둔 앞날 거래가 있으면 그날까지. 다른 달은 말일까지.
+  const todayStr = today();
+  const lastWithData = Math.max(0, ...(cur?.series ?? []).map((s) => s.values.findLastIndex((v) => v > 0) + 1));
+  const shownDays = todayStr.startsWith(month)
+    ? Math.min(days, Math.max(7, Number(todayStr.slice(8, 10)), lastWithData))
+    : days;
   const dimSeries: LineSeries[] = (cur?.series ?? []).map((s) => ({
     name: s.name,
     // "기타"는 묶음이라 고유 색이 없다 — 카드 색과 겹치지 않게 중립 회색
     color: s.name === "기타" ? theme.axis : dim === "paymentMethod" ? s.color || autoColor(s.name) : undefined,
-    values: s.values,
+    values: s.values.slice(0, shownDays),
   }));
-  const dayLabels = Array.from({ length: days }, (_, i) => `${i + 1}일`);
+  const dayLabels = Array.from({ length: shownDays }, (_, i) => `${i + 1}일`);
 
   // 카테고리 추이
   const catSeries: LineSeries[] = (catTrend?.series ?? []).map((s) => ({
@@ -426,14 +434,11 @@ export default function StatsPage({
               />
             </SectionHead>
             {loading ? (
-              <Sk h={240} r={12} />
+              <Sk h={300} r={12} />
+            ) : mode === "daily" ? (
+              <StackedDayBars series={dimSeries} xLabels={dayLabels} height={300} />
             ) : (
-              <LineChart
-                series={dimSeries}
-                xLabels={dayLabels}
-                cumulative={mode === "cumulative"}
-                height={240}
-              />
+              <LineChart series={dimSeries} xLabels={dayLabels} cumulative curve="linear" height={300} />
             )}
           </div>
 
