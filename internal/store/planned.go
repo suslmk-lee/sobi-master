@@ -67,7 +67,7 @@ type PlannedExpense struct {
 
 const plannedSelect = `
 SELECT p.id, p.date, p.name, p.amount, p.category_id, p.member_id, p.basket_id, p.memo, p.status, p.transaction_id,
-       COALESCE(b.name, ''), COALESCE(cp.name || ' > ' || c.name, c.name, ''),
+       COALESCE(b.name, ''), COALESCE(` + catFullName + `, ''),
        COALESCE(t.date, ''), COALESCE(t.amount, 0), COALESCE(t.merchant, '')
 FROM planned_expenses p
 LEFT JOIN baskets b ON b.id = p.basket_id

@@ -88,15 +88,15 @@ type TransitStatus struct {
 }
 
 func transitMemo(fare, refund int64, estimated bool) string {
-	m := fmt.Sprintf("요금 %s원 · 환급 %s원", commaInt(fare), commaInt(refund))
+	m := fmt.Sprintf("요금 %s원 · 환급 %s원", CommaInt(fare), CommaInt(refund))
 	if estimated {
 		m += " · 추정(실제 금액으로 고쳐 주세요)"
 	}
 	return m
 }
 
-// commaInt 는 1234567 → "1,234,567".
-func commaInt(n int64) string {
+// CommaInt 는 1234567 → "1,234,567".
+func CommaInt(n int64) string {
 	s := strconv.FormatInt(n, 10)
 	neg := false
 	if n < 0 {
@@ -313,7 +313,7 @@ func (s *Store) RunTransit(today time.Time) (int, error) {
 				return posted, err
 			}
 		}
-		for ym, n := sub.AutoSince, 0; ym <= curYM && n < maxDuesMonths; ym, n = addYM(ym, 1), n+1 {
+		for ym, n := sub.AutoSince, 0; ym <= curYM && n < maxDuesMonths; ym, n = AddYM(ym, 1), n+1 {
 			if have[ym] {
 				continue
 			}
@@ -490,7 +490,7 @@ func BuildTransitStatusWith(sub Subscription, months []TransitMonth, today time.
 		return st
 	}
 	todayStr := today.Format(dateLayout)
-	for ym, n := today.Format("2006-01"), 0; n < 3; ym, n = addYM(ym, 1), n+1 {
+	for ym, n := today.Format("2006-01"), 0; n < 3; ym, n = AddYM(ym, 1), n+1 {
 		if have[ym] {
 			continue
 		}
@@ -508,7 +508,7 @@ func BuildTransitStatusWith(sub Subscription, months []TransitMonth, today time.
 		cur := commuteUsage(sub, today.Format("2006-01"), cal, over, todayStr)
 		st.CurUsage = &cur
 		if st.NextYM != "" {
-			next := commuteUsage(sub, addYM(st.NextYM, -1), cal, over, todayStr)
+			next := commuteUsage(sub, AddYM(st.NextYM, -1), cal, over, todayStr)
 			st.NextUsage = &next
 		}
 	}

@@ -105,8 +105,8 @@ type DuesStatus struct {
 	Payments []DuesPayment `json:"payments"`
 }
 
-// addYM 은 "YYYY-MM" 에 n 개월을 더한다.
-func addYM(ym string, n int) string {
+// AddYM 은 "YYYY-MM" 에 n 개월을 더한다(형식이 틀리면 "").
+func AddYM(ym string, n int) string {
 	t, err := time.Parse("2006-01", ym)
 	if err != nil {
 		return ""
@@ -155,7 +155,7 @@ func BuildDuesStatus(sub Subscription, paid int64, today time.Time, cal *holiday
 
 	// 1. 낸 돈으로 달을 채운다
 	pool := paid
-	ym := addYM(sub.PaidThrough, 1)
+	ym := AddYM(sub.PaidThrough, 1)
 	for i := 0; i < maxDuesMonths && owes(ym); i++ {
 		fee := sub.AmountAt(ym)
 		if fee <= 0 || pool < fee {
@@ -163,7 +163,7 @@ func BuildDuesStatus(sub Subscription, paid int64, today time.Time, cal *holiday
 		}
 		pool -= fee
 		st.PaidThrough = ym
-		ym = addYM(ym, 1)
+		ym = AddYM(ym, 1)
 	}
 	st.Credit = pool
 	if st.PaidThrough > cur {
@@ -190,7 +190,7 @@ func BuildDuesStatus(sub Subscription, paid int64, today time.Time, cal *holiday
 			st.OverdueFrom = ym
 		}
 		st.OverdueTo = ym
-		ym = addYM(ym, 1)
+		ym = AddYM(ym, 1)
 	}
 
 	// 3. 다음에 낼 달
@@ -243,7 +243,7 @@ func duesEvents(dues []DuesStatus, pms []PaymentMethod, cal *holiday.Calendar, t
 			if date >= todayStr && amt > 0 {
 				out = append(out, CashEvent{Date: date, Kind: "dues", Label: label, Amount: -amt, RefID: s.ID})
 			}
-			ym = addYM(ym, 1)
+			ym = AddYM(ym, 1)
 		}
 		// 다음 납부일이 계획 기간 밖이거나 더 낼 달이 없으면, 밀린 돈은 오늘 낼 돈으로 본다
 		if carry > 0 {

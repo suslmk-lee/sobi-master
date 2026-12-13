@@ -69,7 +69,7 @@ func TestTransitMemo(t *testing.T) {
 	if got := transitMemo(1234567, 0, true); got != "요금 1,234,567원 · 환급 0원 · 추정(실제 금액으로 고쳐 주세요)" {
 		t.Errorf("추정 메모: %q", got)
 	}
-	if commaInt(-1500) != "-1,500" || commaInt(999) != "999" {
+	if CommaInt(-1500) != "-1,500" || CommaInt(999) != "999" {
 		t.Error("commaInt")
 	}
 }

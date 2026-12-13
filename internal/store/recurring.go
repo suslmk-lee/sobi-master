@@ -100,7 +100,7 @@ func (s *Store) RecurringCandidates(today time.Time) ([]RecurringCandidate, erro
 func (s *Store) recurringTxs(today time.Time) ([]recTx, error) {
 	rows, err := s.query(`
 SELECT t.date, t.amount, t.merchant, t.payment_method_id, COALESCE(p.name, ''), COALESCE(p.type, ''),
-       t.category_id, COALESCE(cp.name || ' > ' || c.name, c.name, ''), COALESCE(c.parent_id, c.id, 0),
+       t.category_id, COALESCE(` + catFullName + `, ''), COALESCE(c.parent_id, c.id, 0),
        t.member_id, COALESCE(m.name, '')
 FROM transactions t
 LEFT JOIN payment_methods p ON p.id = t.payment_method_id

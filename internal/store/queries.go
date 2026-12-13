@@ -459,9 +459,7 @@ SELECT t.id, t.date, t.amount, t.direction, t.merchant, t.memo,
        t.member_id, t.category_id, t.payment_method_id, t.source, t.auto_classified,
        t.exclude_perf, t.paid_at, t.installment_months, t.installment_rate_bp,
        COALESCE(m.name, ''),
-       CASE WHEN c.id IS NULL THEN ''
-            WHEN cp.name IS NULL THEN c.name
-            ELSE cp.name || ' > ' || c.name END,
+       COALESCE(` + catFullName + `, ''),
        COALESCE(p.name, ''),
        -- 이 거래가 어떤 정기결제의 한 달치로 연결돼 있으면 그 이름. JOIN 대신 스칼라
        -- 하위 질의라 연결이 혹시 둘이어도 거래 행이 늘어나지 않는다.
@@ -890,14 +888,9 @@ func (s *Store) MonthlySummary(year, month int) (MonthlySummary, error) {
 
 	// 서로 상관없는 집계 6개 — 동시에 돌린다(각자 sum 의 다른 칸에만 쓴다)
 	err := parallel(
-		func() error {
-			return s.queryRow(`
-SELECT
-	COALESCE(SUM(CASE WHEN direction='income'   THEN amount END), 0),
-	COALESCE(SUM(CASE WHEN direction='expense'  THEN amount END), 0),
-	COALESCE(SUM(CASE WHEN direction='transfer' THEN amount END), 0)
-FROM transactions WHERE date LIKE ?`, prefix).
-				Scan(&sum.TotalIncome, &sum.TotalExpense, &sum.TotalTransfer)
+		func() (err error) {
+			sum.TotalIncome, sum.TotalExpense, sum.TotalTransfer, err = s.totalsLike(prefix)
+			return
 		},
 		func() (err error) { sum.BasketExpense, err = s.basketSpentIn(prefix); return },
 		func() (err error) {
@@ -943,3 +936,7 @@ func boolToInt(b bool) int {
 	}
 	return 0
 }
+
+// catFullName 은 거래 카테고리의 표시 이름 SQL: 부면 "주 > 부", 주면 그 이름, 카테고리가 없으면 NULL.
+// c 는 categories, cp 는 그 부모(LEFT JOIN) 별칭이어야 한다.
+const catFullName = `COALESCE(cp.name || ' > ' || c.name, c.name)`

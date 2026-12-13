@@ -471,6 +471,21 @@ func linkedTxs(posts map[int64]map[string]store.SubPost) map[int64]bool {
 	return linked
 }
 
+// unpostedWants 는 ym 달에 결제가 있는데 아직 처리 기록(자동 등록·연결)이 없는 정기결제의 결제 예정.
+func unpostedWants(subs []store.Subscription, posts map[int64]map[string]store.SubPost, ym string, cal *holiday.Calendar) []chargeWant {
+	var out []chargeWant
+	for _, sub := range subs {
+		if !sub.DueIn(ym) {
+			continue
+		}
+		if p, ok := posts[sub.ID][ym]; ok && p.TransactionID != nil {
+			continue
+		}
+		out = append(out, newChargeWant(sub, ym, cal))
+	}
+	return out
+}
+
 // subCharges 는 ym 달 정기결제마다 실제로 빠진 거래(그 달 결제가 있는 것만).
 //   - 처리 기록(자동 등록·연결)이 있는 달은 그 거래로 본다. 결제일이 밀려 다음 달로 넘어간 거래도 찾는다.
 //   - 기록이 없는 달은 실제 거래와 짝짓되, 다른 정기결제 달에 이미 묶인 거래(linked)는 빼고, 같은 가맹점
@@ -479,17 +494,12 @@ func (a *App) subCharges(subs []store.Subscription, posts map[int64]map[string]s
 	ym string, cal *holiday.Calendar) (map[int64]*store.Transaction, error) {
 	out := map[int64]*store.Transaction{}
 	var postedIDs []int64
-	var wants []chargeWant
 	for _, sub := range subs {
-		if !sub.DueIn(ym) {
-			continue
-		}
-		if p, ok := posts[sub.ID][ym]; ok && p.TransactionID != nil {
+		if p, ok := posts[sub.ID][ym]; ok && p.TransactionID != nil && sub.DueIn(ym) {
 			postedIDs = append(postedIDs, *p.TransactionID)
-			continue
 		}
-		wants = append(wants, newChargeWant(sub, ym, cal))
 	}
+	wants := unpostedWants(subs, posts, ym, cal)
 	if len(postedIDs) > 0 {
 		list, err := a.st.GetTransactions(postedIDs)
 		if err != nil {

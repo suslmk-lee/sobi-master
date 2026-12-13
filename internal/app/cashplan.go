@@ -81,29 +81,13 @@ func (m *subChargeMatcher) load() error {
 	if m.loadErr != nil {
 		return m.loadErr
 	}
-	for _, byYM := range m.posts {
-		for _, p := range byYM {
-			if p.TransactionID != nil {
-				m.linked[*p.TransactionID] = true
-			}
-		}
-	}
+	m.linked = linkedTxs(m.posts)
 	return nil
 }
 
 // wants 는 ym 달에 아직 처리 기록이 없는 정기결제의 결제 예정. mu 를 잡고 부른다.
 func (m *subChargeMatcher) wants(ym string) []chargeWant {
-	var out []chargeWant
-	for _, s := range m.subs {
-		if !s.DueIn(ym) {
-			continue
-		}
-		if p, ok := m.posts[s.ID][ym]; ok && p.TransactionID != nil {
-			continue
-		}
-		out = append(out, newChargeWant(s, ym, m.cal))
-	}
-	return out
+	return unpostedWants(m.subs, m.posts, ym, m.cal)
 }
 
 // monthResult 는 ym 달의 짝짓기 결과(정기결제 id → 거래가 있음). 거래 조회는 잠금 밖에서 한다.

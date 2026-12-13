@@ -39,7 +39,7 @@ const (
 const dashExpenseCTE = `x AS (
   SELECT substr(t.date, 1, 7) AS ym, t.amount, COALESCE(be.amount, 0) AS be_amount,
          t.category_id, c.parent_id,
-         CASE WHEN cp.id IS NULL THEN c.name ELSE cp.name || ' > ' || c.name END AS cat_name,
+         ` + catFullName + ` AS cat_name,
          NULLIF(btrim(COALESCE(t.merchant, '')), '') AS merchant,
          CASE
            WHEN COALESCE(c.spend_class, '') <> '' THEN c.spend_class
@@ -51,7 +51,7 @@ const dashExpenseCTE = `x AS (
   FROM transactions t
   LEFT JOIN categories c ON c.id = t.category_id
   LEFT JOIN categories cp ON cp.id = c.parent_id
-  LEFT JOIN basket_entries be ON be.transaction_id = t.id AND be.kind = 'spend'
+  ` + basketSpendJoin + `
   WHERE t.direction = 'expense'
 )`
 
@@ -105,17 +105,17 @@ SELECT substr(t.date, 1, 7) AS ym,
        COALESCE(-SUM(be.amount) FILTER (WHERE t.direction = 'expense'), 0)::bigint AS basket_expense,
        COUNT(*) FILTER (WHERE t.member_id IS NULL OR t.category_id IS NULL) AS unclassified_count
 FROM transactions t
-LEFT JOIN basket_entries be ON be.transaction_id = t.id AND be.kind = 'spend'
+` + basketSpendJoin + `
 GROUP BY 1;
 
 -- 예산 현황: BudgetStatuses(year, month) 와 같다. 주 예산은 부 지출까지 합산하고, 바구니에서 낸 몫은 뺀다.
 CREATE VIEW dash.budget_status_monthly AS
 WITH ` + dashBudgetCTE + `,
 spent AS (
-  SELECT substr(t.date, 1, 7) AS ym, k.category_id, SUM(t.amount + COALESCE(be.amount, 0)) AS spent
+  SELECT substr(t.date, 1, 7) AS ym, k.category_id, SUM(` + netSpend + `) AS spent
   FROM transactions t
   JOIN categories c ON c.id = t.category_id
-  LEFT JOIN basket_entries be ON be.transaction_id = t.id AND be.kind = 'spend'
+  ` + basketSpendJoin + `
   CROSS JOIN LATERAL (VALUES (c.id), (c.parent_id)) AS k(category_id)
   WHERE t.direction = 'expense' AND k.category_id IS NOT NULL
   GROUP BY 1, 2

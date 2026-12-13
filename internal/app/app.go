@@ -1326,25 +1326,7 @@ func csvField(s string) string {
 }
 
 // won 은 천 단위 콤마 + "원" (백엔드 알림 문구용).
-func won(n int64) string {
-	neg := n < 0
-	if neg {
-		n = -n
-	}
-	s := strconv.FormatInt(n, 10)
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		if i > 0 && (len(s)-i)%3 == 0 {
-			b.WriteByte(',')
-		}
-		b.WriteByte(s[i])
-	}
-	r := b.String()
-	if neg {
-		r = "-" + r
-	}
-	return r + "원"
-}
+func won(n int64) string { return store.CommaInt(n) + "원" }
 
 // GetCumulativeCompare 는 해당 월과 전월의 일별 누적 지출 비교.
 func (a *App) GetCumulativeCompare(year, month int) (store.CumCompare, error) {
@@ -1352,14 +1334,6 @@ func (a *App) GetCumulativeCompare(year, month int) (store.CumCompare, error) {
 		return store.CumCompare{}, err
 	}
 	return a.st.CumulativeCompare(year, month, time.Now())
-}
-
-// GetWeekdayAverages 는 해당 월의 요일별 평균 지출.
-func (a *App) GetWeekdayAverages(year, month int) ([]store.WeekdayAvg, error) {
-	if err := a.ensure(); err != nil {
-		return nil, err
-	}
-	return a.st.WeekdayAverages(year, month)
 }
 
 // GetCategoryTrend 는 (year, month) 까지 최근 n개월의 카테고리별 지출 추이. level 은 main|sub.

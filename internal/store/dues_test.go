@@ -187,7 +187,7 @@ func TestDuesEvents(t *testing.T) {
 }
 
 func TestAddYM(t *testing.T) {
-	if addYM("2026-12", 1) != "2027-01" || addYM("2026-01", -1) != "2025-12" || addYM("bad", 1) != "" {
+	if AddYM("2026-12", 1) != "2027-01" || AddYM("2026-01", -1) != "2025-12" || AddYM("bad", 1) != "" {
 		t.Fatal("addYM")
 	}
 }

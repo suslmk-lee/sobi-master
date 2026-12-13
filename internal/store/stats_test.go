@@ -159,22 +159,6 @@ func TestStatsQueries(t *testing.T) {
 		t.Errorf("전월 15일 누적=%d, want 30000", cmp.Previous[14])
 	}
 
-	// 4) 요일별 평균 지출
-	wd, err := st.WeekdayAverages(y, m)
-	if err != nil {
-		t.Fatalf("WeekdayAverages: %v", err)
-	}
-	if len(wd) != 7 {
-		t.Fatalf("요일 칸 수=%d, want 7", len(wd))
-	}
-	var wdTotal int64
-	for _, w := range wd {
-		wdTotal += w.Total
-	}
-	if wdTotal != 220000 {
-		t.Errorf("요일 합계=%d, want 220000", wdTotal)
-	}
-
 	// 5) 카테고리별 6개월 추이
 	ct, err := st.CategoryTrend(y, m, 6, CatLevelMain)
 	if err != nil {

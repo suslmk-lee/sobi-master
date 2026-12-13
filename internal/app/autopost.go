@@ -84,7 +84,7 @@ func chargeWindow(sub store.Subscription, ym string, cal *holiday.Calendar) (fro
 	if actual.After(to) {
 		to = actual
 	}
-	if nym := nextYM(ym); sub.DueIn(nym) {
+	if nym := store.AddYM(ym, 1); sub.DueIn(nym) {
 		if _, na, err := sub.ChargeDate(nym, cal); err == nil &&
 			na.After(actual) && na.Before(first.AddDate(0, 1, 0)) {
 			to = na.AddDate(0, 0, -1)
@@ -92,31 +92,13 @@ func chargeWindow(sub store.Subscription, ym string, cal *holiday.Calendar) (fro
 	}
 	// 반대로 전달 결제가 다음 영업일로 밀려 이 달 초에 들어와 있으면 그날까지는 전달 몫이다
 	// (10/31 토요일 결제 → 11/2 출금: 11월 범위는 11/3 부터).
-	if pym := prevYM(ym); sub.DueIn(pym) {
+	if pym := store.AddYM(ym, -1); sub.DueIn(pym) {
 		if _, pa, err := sub.ChargeDate(pym, cal); err == nil &&
 			!pa.Before(first) && pa.Before(actual) {
 			from = pa.AddDate(0, 0, 1)
 		}
 	}
 	return from, to, nil
-}
-
-// prevYM 은 "YYYY-MM" 의 전달.
-func prevYM(ym string) string {
-	t, err := time.Parse("2006-01", ym)
-	if err != nil {
-		return "0000-01"
-	}
-	return t.AddDate(0, -1, 0).Format("2006-01")
-}
-
-// nextYM 은 "YYYY-MM" 의 다음 달.
-func nextYM(ym string) string {
-	t, err := time.Parse("2006-01", ym)
-	if err != nil {
-		return "9999-12"
-	}
-	return t.AddDate(0, 1, 0).Format("2006-01")
 }
 
 // PostDueSubscriptions 는 결제일이 지났는데 아직 등록되지 않은 정기결제 거래를 지금 만든다.
@@ -199,8 +181,8 @@ func (a *App) postDue(today time.Time) (AutoPostResult, error) {
 	}
 	// 다음 달 결제일이 이전 영업일로 당겨져 이미 지났을 수 있어 다음 달까지 본다
 	// (결제일이 아직 안 온 달은 아래에서 건너뛴다).
-	lastYM := nextYM(curYM)
-	for i, ym := 0, start; ym <= lastYM && i < autoPostMaxMonths; i, ym = i+1, nextYM(ym) {
+	lastYM := store.AddYM(curYM, 1)
+	for i, ym := 0, start; ym <= lastYM && i < autoPostMaxMonths; i, ym = i+1, store.AddYM(ym, 1) {
 		type job struct {
 			sub  store.Subscription
 			item AutoPostItem

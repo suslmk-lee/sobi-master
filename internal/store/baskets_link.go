@@ -104,7 +104,7 @@ type basketTxRow struct {
 func (s *Store) basketTxRows(from, to string, unlinked bool) ([]basketTxRow, error) {
 	q := `
 SELECT t.id, t.date, t.amount, t.merchant, t.memo, COALESCE(t.category_id, 0),
-       COALESCE(cp.name || ' > ' || c.name, c.name, ''), t.payment_method_id
+       COALESCE(` + catFullName + `, ''), t.payment_method_id
 FROM transactions t
 LEFT JOIN categories c ON c.id = t.category_id
 LEFT JOIN categories cp ON cp.id = c.parent_id
