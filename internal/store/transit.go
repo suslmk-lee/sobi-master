@@ -389,8 +389,8 @@ func (s *Store) SaveTransitMonth(subID int64, ym string, fare, refund int64) (Tr
 //   - estimated=true: 아직 추정인 기록만 새 어림값으로 고친다(출퇴근 일정·예외일이 바뀌었을 때).
 //     기록이 없거나 이미 실제 금액으로 확정한 달은 건드리지 않고 ok=false.
 //
-// 실부담이 0 이하면 지출 거래를 지운다. 거래가 지워져 있었으면 실제 금액을 넣을 때만 다시 만든다
-// (자동으로 다시 어림할 때는 만들지 않는다).
+// 실부담이 0 이하면 지출 거래를 지운다. 거래가 없으면 실제 금액을 넣을 때 다시 만들고, 자동으로 다시 어림할
+// 때는 앱이 0원이라 지웠던 경우에만 만든다(사용자가 거래내역에서 지운 것은 되살리지 않는다).
 func (s *Store) writeTransitMonth(sub Subscription, ym, date string, fare, refund int64, estimated bool) (TransitMonth, bool, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -398,13 +398,21 @@ func (s *Store) writeTransitMonth(sub Subscription, ym, date string, fare, refun
 	}
 	defer tx.Rollback()
 	now := nowFunc().Format("2006-01-02 15:04:05")
+	// appRemoved: 실부담이 0 이하라 앱이 거래를 두지 않았던 달 — 다시 양수가 되면 거래를 새로 만든다
+	appRemoved := false
 	if estimated {
-		res, err := tx.Exec(pq(`UPDATE transit_months SET fare=?, refund=?, updated_at=? WHERE subscription_id=? AND ym=? AND estimated=1`),
-			fare, refund, now, sub.ID, ym)
+		var oldFare, oldRefund int64
+		err := tx.QueryRow(pq(`SELECT fare, refund FROM transit_months WHERE subscription_id=? AND ym=? AND estimated=1 FOR UPDATE`),
+			sub.ID, ym).Scan(&oldFare, &oldRefund)
+		if err == sql.ErrNoRows {
+			return TransitMonth{}, false, nil
+		}
 		if err != nil {
 			return TransitMonth{}, false, err
 		}
-		if n, err := res.RowsAffected(); err != nil || n == 0 {
+		appRemoved = oldFare-oldRefund <= 0
+		if _, err := tx.Exec(pq(`UPDATE transit_months SET fare=?, refund=?, updated_at=? WHERE subscription_id=? AND ym=?`),
+			fare, refund, now, sub.ID, ym); err != nil {
 			return TransitMonth{}, false, err
 		}
 	} else if _, err := tx.Exec(pq(`
@@ -430,8 +438,8 @@ ON CONFLICT (subscription_id, ym) DO UPDATE SET fare=EXCLUDED.fare, refund=EXCLU
 		if _, err := tx.Exec(pq(`UPDATE transactions SET amount=?, memo=? WHERE id=?`), t.Amount, t.Memo, txID); err != nil {
 			return TransitMonth{}, false, err
 		}
-	case t.Amount > 0 && estimated:
-		// 자동으로 다시 어림할 때는 거래를 새로 만들지 않는다 — 사용자가 거래내역에서 지운 것을 되살리지 않게
+	case t.Amount > 0 && estimated && !appRemoved:
+		// 자동으로 다시 어림할 때는 사용자가 거래내역에서 지운 거래를 되살리지 않는다
 	case t.Amount > 0:
 		if err := tx.QueryRow(pq(insertTxSQL), insertTxArgs(t)...).Scan(&txID); err != nil {
 			return TransitMonth{}, false, err

@@ -28,7 +28,7 @@ import (
 // 자정을 넘겨 켜 둔 경우에도 그날 결제일 거래가 생기게 한다.
 const autoPostInterval = time.Hour
 
-// autoPostMaxMonths 는 한 정기결제에서 한 번에 따라잡는 최대 개월 수(폭주 방지).
+// autoPostMaxMonths 는 한 번에 따라잡는 최대 개월 수(폭주 방지). 이번 달에서 이만큼 앞 달까지만 본다.
 const autoPostMaxMonths = 60
 
 // autoPostMu 는 주기 실행과 수동 실행이 겹치지 않게 한다.
@@ -90,7 +90,24 @@ func chargeWindow(sub store.Subscription, ym string, cal *holiday.Calendar) (fro
 			to = na.AddDate(0, 0, -1)
 		}
 	}
+	// 반대로 전달 결제가 다음 영업일로 밀려 이 달 초에 들어와 있으면 그날까지는 전달 몫이다
+	// (10/31 토요일 결제 → 11/2 출금: 11월 범위는 11/3 부터).
+	if pym := prevYM(ym); sub.DueIn(pym) {
+		if _, pa, err := sub.ChargeDate(pym, cal); err == nil &&
+			!pa.Before(first) && pa.Before(actual) {
+			from = pa.AddDate(0, 0, 1)
+		}
+	}
 	return from, to, nil
+}
+
+// prevYM 은 "YYYY-MM" 의 전달.
+func prevYM(ym string) string {
+	t, err := time.Parse("2006-01", ym)
+	if err != nil {
+		return "0000-01"
+	}
+	return t.AddDate(0, -1, 0).Format("2006-01")
 }
 
 // nextYM 은 "YYYY-MM" 의 다음 달.
@@ -171,6 +188,13 @@ func (a *App) postDue(today time.Time) (AutoPostResult, error) {
 	for _, s := range auto {
 		if s.AutoSince < start {
 			start = s.AutoSince
+		}
+	}
+	// 따라잡는 개월 수 한도는 전체 반복에 걸리므로, 가장 오래된 시작 달이 아니라 "이번 달까지 닿는" 범위에서
+	// 시작한다. 그러지 않으면 시작 달이 5년 넘게 지난 정기결제 하나 때문에 모든 자동 등록이 멈춘다.
+	if cur, err := time.Parse("2006-01", curYM); err == nil {
+		if floor := cur.AddDate(0, -(autoPostMaxMonths - 2), 0).Format("2006-01"); start < floor {
+			start = floor
 		}
 	}
 	// 다음 달 결제일이 이전 영업일로 당겨져 이미 지났을 수 있어 다음 달까지 본다

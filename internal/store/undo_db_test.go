@@ -67,3 +67,38 @@ func TestRestoreDeletedDB(t *testing.T) {
 }
 
 func ptrInt64(v int64) *int64 { return &v }
+
+// 교통카드 추정 달: 실부담이 0 이 돼 앱이 거래를 지웠으면 다시 양수가 될 때 되살리고, 사용자가 지운 거래는 되살리지 않는다.
+func TestTransitEstimateZeroAndBack(t *testing.T) {
+	st := openTestStore(t)
+	if _, err := st.db.Exec(`TRUNCATE subscriptions, subscription_posts RESTART IDENTITY CASCADE`); err != nil {
+		t.Fatal(err)
+	}
+	old := nowFunc
+	t.Cleanup(func() { nowFunc = old })
+	nowFunc = func() time.Time { return time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC) }
+	sub, _ := st.SaveSubscription(Subscription{Name: "K-패스", Kind: KindTransit, Amount: 60000, BillingDay: 10, Active: true})
+	if n, err := st.RunTransit(date("2026-11-20")); err != nil || n != 1 {
+		t.Fatalf("자동 기록: %d %v", n, err)
+	}
+	txOf := func() *int64 {
+		ms, _ := st.TransitMonths(sub.ID)
+		return ms[0].TransactionID
+	}
+	m, _ := st.TransitMonths(sub.ID)
+	st.writeTransitMonth(sub, "2026-11", m[0].Date, 10000, 10000, true) // 0원 → 앱이 거래를 지움
+	if txOf() != nil {
+		t.Fatal("0원인데 거래가 남음")
+	}
+	st.writeTransitMonth(sub, "2026-11", m[0].Date, 50000, 10000, true) // 다시 40,000원
+	id := txOf()
+	if id == nil {
+		t.Fatal("다시 양수인데 거래가 안 생김")
+	}
+	// 사용자가 지운 거래는 다시 어림해도 되살리지 않는다
+	st.DeleteTransaction(*id)
+	st.writeTransitMonth(sub, "2026-11", m[0].Date, 55000, 11000, true)
+	if txOf() != nil {
+		t.Fatal("사용자가 지운 거래가 되살아남")
+	}
+}

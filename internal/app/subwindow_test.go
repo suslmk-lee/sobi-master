@@ -62,3 +62,16 @@ func TestChargeWindowNextShift(t *testing.T) {
 		t.Errorf("창 %s~%s", from.Format("2006-01-02"), to.Format("2006-01-02"))
 	}
 }
+
+// 전달 결제가 이 달 초로 밀려 들어오면 이 달 창은 그다음 날부터 — 한 거래가 두 달에 잡히지 않는다.
+func TestChargeWindowPrevShiftedIn(t *testing.T) {
+	cal := holiday.New(nil)
+	sub := store.Subscription{ID: 1, Active: true, Cycle: "monthly", BillingDay: 31} // 10/31 토 → 11/02
+	from, to, err := chargeWindow(sub, "2026-11", cal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if from.Format("2006-01-02") != "2026-11-03" || to.Format("2006-01-02") != "2026-11-30" {
+		t.Errorf("11월 창 %s~%s (11/03~11/30 이어야 함)", from.Format("2006-01-02"), to.Format("2006-01-02"))
+	}
+}

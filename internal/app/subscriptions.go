@@ -373,52 +373,11 @@ func (a *App) GetSubscriptionMonth(year, month int) (SubMonth, error) {
 	if err != nil {
 		return SubMonth{}, err
 	}
-	// 자동 등록된 달은 기록에 남은 그 거래로 "빠짐"을 판정한다. 결제일이 다음 업무일로
-	// 밀려 다음 달로 넘어간 경우, 그 달 거래만 훑는 대조로는 못 찾기 때문이다.
-	var postedIDs []int64
-	for _, sub := range subs {
-		if p, ok := posts[sub.ID][ym]; ok && p.TransactionID != nil {
-			postedIDs = append(postedIDs, *p.TransactionID)
-		}
-	}
-	postedTx := map[int64]store.Transaction{}
-	if len(postedIDs) > 0 {
-		list, err := a.st.GetTransactions(postedIDs)
-		if err != nil {
-			return SubMonth{}, err
-		}
-		for _, t := range list {
-			postedTx[t.ID] = t
-		}
-	}
-
-	// 기록이 없는 달은 실제 거래와 짝짓는다. 다른 정기결제 달에 이미 묶인 거래는 빼고,
-	// 같은 가맹점 정기결제가 여럿이면 금액이 가까운 것끼리 묶는다(assignCharges).
-	linkedTx := map[int64]bool{}
-	for _, byYM := range posts {
-		for _, p := range byYM {
-			if p.TransactionID != nil {
-				linkedTx[*p.TransactionID] = true
-			}
-		}
-	}
-	var wants []chargeWant
-	for _, sub := range subs {
-		if !sub.DueIn(ym) {
-			continue
-		}
-		if p, ok := posts[sub.ID][ym]; ok && p.TransactionID != nil {
-			continue
-		}
-		wants = append(wants, newChargeWant(sub, ym, cal))
-	}
-	// 그 달 지출 거래를 한 번만 읽어 대조에 재사용한다. 결제일이 이전 영업일로 전달에
-	// 당겨졌거나 다음 달로 밀린 정기결제가 있으면 그 날짜까지 넓혀 읽는다.
-	txs, err := a.st.ListTransactions(wantsTxFilter(ym, wants))
+	linked := linkedTxs(posts)
+	charges, err := a.subCharges(subs, posts, linked, ym, cal)
 	if err != nil {
 		return SubMonth{}, err
 	}
-	assigned := assignCharges(wants, txs, linkedTx)
 
 	out := SubMonth{Month: ym, Items: []SubStatus{}}
 	for _, sub := range subs {
@@ -454,16 +413,7 @@ func (a *App) GetSubscriptionMonth(year, month int) (SubMonth, error) {
 			out.DueCount++
 			out.Planned += st.Amount
 			out.MonthlyEquivalent += sub.MonthlyEquivalent(ym)
-			var t *store.Transaction
-			if p, ok := posts[sub.ID][ym]; ok && p.TransactionID != nil {
-				if pt, ok := postedTx[*p.TransactionID]; ok {
-					t = &pt
-				}
-			}
-			if t == nil {
-				t = assigned[sub.ID]
-			}
-			if t != nil {
+			if t := charges[sub.ID]; t != nil {
 				st.Seen = true
 				st.SeenAmount = t.Amount
 				st.SeenDate = t.Date
@@ -477,7 +427,7 @@ func (a *App) GetSubscriptionMonth(year, month int) (SubMonth, error) {
 	out.YearlyProjection = out.MonthlyEquivalent * 12
 
 	// 최근 subTrendMonths 개월의 "실제로 빠진" 정기결제 지출 추이.
-	trend, months, err := a.subTrend(subs, cal, year, month, subTrendMonths)
+	trend, months, err := a.subTrend(subs, posts, linked, cal, year, month, subTrendMonths)
 	if err != nil {
 		return out, err
 	}
@@ -485,30 +435,88 @@ func (a *App) GetSubscriptionMonth(year, month int) (SubMonth, error) {
 	return out, nil
 }
 
-// subTrend 는 (year, month) 까지 n개월 동안 정기결제로 대조된 실제 지출 합계.
-func (a *App) subTrend(subs []store.Subscription, cal *holiday.Calendar, year, month, n int) ([]int64, []string, error) {
+// subTrend 는 (year, month) 까지 n개월 동안 정기결제로 빠진 실제 지출 합계(그 달 화면과 같은 규칙 — subCharges).
+func (a *App) subTrend(subs []store.Subscription, posts map[int64]map[string]store.SubPost, linked map[int64]bool,
+	cal *holiday.Calendar, year, month, n int) ([]int64, []string, error) {
 	base := time.Date(year, time.Month(month), 1, 0, 0, 0, 0, time.UTC)
 	trend := make([]int64, 0, n)
 	months := make([]string, 0, n)
 	for i := n - 1; i >= 0; i-- {
 		d := base.AddDate(0, -i, 0)
 		ym := ymOf(d.Year(), int(d.Month()))
-		var wants []chargeWant
-		for _, sub := range subs {
-			if sub.DueIn(ym) {
-				wants = append(wants, newChargeWant(sub, ym, cal))
-			}
-		}
-		txs, err := a.st.ListTransactions(wantsTxFilter(ym, wants))
+		charges, err := a.subCharges(subs, posts, linked, ym, cal)
 		if err != nil {
 			return nil, nil, err
 		}
 		var sum int64
-		for _, t := range assignCharges(wants, txs, nil) {
+		for _, t := range charges {
 			sum += t.Amount
 		}
 		trend = append(trend, sum)
 		months = append(months, ym)
 	}
 	return trend, months, nil
+}
+
+// linkedTxs 는 어떤 정기결제 달에든 처리 기록으로 묶인 거래.
+func linkedTxs(posts map[int64]map[string]store.SubPost) map[int64]bool {
+	linked := map[int64]bool{}
+	for _, byYM := range posts {
+		for _, p := range byYM {
+			if p.TransactionID != nil {
+				linked[*p.TransactionID] = true
+			}
+		}
+	}
+	return linked
+}
+
+// subCharges 는 ym 달 정기결제마다 실제로 빠진 거래(그 달 결제가 있는 것만).
+//   - 처리 기록(자동 등록·연결)이 있는 달은 그 거래로 본다. 결제일이 밀려 다음 달로 넘어간 거래도 찾는다.
+//   - 기록이 없는 달은 실제 거래와 짝짓되, 다른 정기결제 달에 이미 묶인 거래(linked)는 빼고, 같은 가맹점
+//     정기결제가 여럿이면 금액이 가까운 것끼리 묶는다(assignCharges).
+func (a *App) subCharges(subs []store.Subscription, posts map[int64]map[string]store.SubPost, linked map[int64]bool,
+	ym string, cal *holiday.Calendar) (map[int64]*store.Transaction, error) {
+	out := map[int64]*store.Transaction{}
+	var postedIDs []int64
+	var wants []chargeWant
+	for _, sub := range subs {
+		if !sub.DueIn(ym) {
+			continue
+		}
+		if p, ok := posts[sub.ID][ym]; ok && p.TransactionID != nil {
+			postedIDs = append(postedIDs, *p.TransactionID)
+			continue
+		}
+		wants = append(wants, newChargeWant(sub, ym, cal))
+	}
+	if len(postedIDs) > 0 {
+		list, err := a.st.GetTransactions(postedIDs)
+		if err != nil {
+			return nil, err
+		}
+		byID := map[int64]store.Transaction{}
+		for _, t := range list {
+			byID[t.ID] = t
+		}
+		for _, sub := range subs {
+			if p, ok := posts[sub.ID][ym]; ok && p.TransactionID != nil && sub.DueIn(ym) {
+				if t, ok := byID[*p.TransactionID]; ok {
+					out[sub.ID] = &t
+				}
+			}
+		}
+	}
+	if len(wants) > 0 {
+		txs, err := a.st.ListTransactions(wantsTxFilter(ym, wants))
+		if err != nil {
+			return nil, err
+		}
+		for id, t := range assignCharges(wants, txs, linked) {
+			if t != nil {
+				out[id] = t
+			}
+		}
+	}
+	return out, nil
 }
