@@ -80,19 +80,13 @@ func installmentDue(pm PaymentMethod, p installmentPart) time.Time {
 	if pm.BillingDay <= 0 {
 		return p.End
 	}
-	s := StatementStartDay(pm)
-	for i := 0; i < 3; i++ {
-		m := monthStart(p.End).AddDate(0, i, 0)
-		n := nominalDue(m.Year(), m.Month(), pm.BillingDay)
-		if ps, _ := billPeriod(n, s); ps.Equal(p.Start) {
-			return n
-		}
-	}
-	return p.End.AddDate(0, 0, billCloseGapDays)
+	m := monthStart(p.End).AddDate(0, billOffset(pm.BillingDay, StatementStartDay(pm)), 0)
+	return nominalDue(m.Year(), m.Month(), pm.BillingDay)
 }
 
-// partPrepaid 는 회차 p 를 이미 갚았는지. 할부 거래에 납부일(선결제)을 적으면 그날 남은 할부를 모두
-// 갚은 것으로 본다: 출금일이 납부일 이후(같은 날 포함)인 회차는 갚은 것, 그 전에 출금된 회차는 그대로 청구된 것.
+// partPrepaid 는 회차 p 를 이미 갚았는지: 출금일이 납부일 이후(같은 날 포함)인 회차는 갚은 것, 그 전에 출금된
+// 회차는 그대로 청구된 것. 할부 거래에 납부일(선결제)을 적으면 그날 남은 할부를 모두 갚은 것으로 보고,
+// 일시불은 회차 하나짜리로 같은 규칙을 쓴다 — 이미 출금된 거래를 나중에 납부 처리해도 두 번 빠지지 않는다.
 func partPrepaid(paidAt string, pm PaymentMethod, p installmentPart) bool {
 	return paidAt != "" && paidAt <= fmtDay(installmentDue(pm, p))
 }
@@ -123,16 +117,18 @@ func (s *Store) CardBillTransactions(pmID int64, from, to string) ([]Transaction
 		return nil, err
 	}
 	instFrom := fmtDay(monthStart(fromT).AddDate(0, -installmentLookbackMonths, 0))
+	// 청구액(cardDaySums)과 같은 거래만: 교통카드 월 기록 거래는 따로 출금되므로 뺀다
 	var inRange, earlier []Transaction
 	var pms []PaymentMethod
 	err = parallel(
 		func() (err error) {
-			inRange, err = s.ListTransactions(TxFilter{From: from, To: to, Direction: "expense", PaymentMethodID: pmID, Sort: "amount_desc"})
+			inRange, err = s.scanTxList(txSelect+`WHERE t.payment_method_id = ? AND t.direction = 'expense'
+  AND t.date >= ? AND t.date <= ? AND `+transitTxFilter, pmID, from, to)
 			return
 		},
 		func() (err error) {
 			earlier, err = s.scanTxList(txSelect+`WHERE t.payment_method_id = ? AND t.direction = 'expense'
-  AND t.installment_months > 0 AND t.date >= ? AND t.date < ?`, pmID, instFrom, from)
+  AND t.installment_months > 0 AND t.date >= ? AND t.date < ? AND `+transitTxFilter, pmID, instFrom, from)
 			return
 		},
 		func() (err error) { pms, err = s.ListPaymentMethods(); return },
@@ -148,17 +144,14 @@ func (s *Store) CardBillTransactions(pmID int64, from, to string) ([]Transaction
 	}
 	out := make([]Transaction, 0, len(inRange)+len(earlier))
 	for _, t := range append(inRange, earlier...) {
-		if t.InstallmentMonths < 2 {
-			t.BillAmount = t.Amount
-			t.BillPrepaid = t.PaidAt != ""
-			out = append(out, t)
-			continue
-		}
+		// 일시불은 회차 하나짜리 — 갚았는지는 할부와 같이 출금일과 견준다
 		p, ok := billPart(t, pm, from, to)
 		if !ok {
 			continue
 		}
-		t.InstallmentSeq = p.Seq
+		if t.InstallmentMonths >= 2 {
+			t.InstallmentSeq = p.Seq
+		}
 		t.BillAmount = p.Amount
 		t.BillPrepaid = partPrepaid(t.PaidAt, pm, p)
 		out = append(out, t)

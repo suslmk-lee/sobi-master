@@ -132,7 +132,7 @@ func TestInstallmentCashPlan(t *testing.T) {
 	plan, _ = st.BuildCashPlan(date("2026-11-25"), nil, nil)
 	eq("선결제 뒤 NextDueTotal", plan.NextDueTotal, int64(966668))
 	eq("선결제 뒤 FollowingTotal", plan.FollowingTotal, int64(0))
-	pre, err := st.installmentPrepaid("2026-12-01", "2026-12-31")
+	pre, err := st.cardPrepaid("2026-12-01", "2026-12-31")
 	if err != nil {
 		t.Fatal(err)
 	}

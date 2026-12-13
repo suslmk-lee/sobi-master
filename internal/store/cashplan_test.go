@@ -45,12 +45,35 @@ func TestBillPeriod(t *testing.T) {
 		{"2027-03-01", 31, "2026-12-31", "2027-01-30"},
 	}
 	for _, c := range cases {
-		s, e := billPeriod(date(c.due), c.s)
+		d := date(c.due)
+		s, e := billPeriod(d.Year(), d.Month(), d.Day(), c.s)
 		if fmtDay(s) != c.start || fmtDay(e) != c.end {
 			t.Errorf("due %s S=%d: got %s~%s want %s~%s", c.due, c.s, fmtDay(s), fmtDay(e), c.start, c.end)
 		}
 		if e.After(date(c.due).AddDate(0, 0, -billCloseGapDays)) {
 			t.Errorf("due %s S=%d: 이용기간 끝 %s 이 결제일−10일을 넘음", c.due, c.s, fmtDay(e))
+		}
+	}
+}
+
+// 모든 (결제일, 시작일) 조합에서 달마다 이용기간이 빈틈없이 이어지고(빠지거나 겹치는 날 없음),
+// 결제일보다 충분히 앞서 끝난다. 2월 근처에서 한 주기가 두 번 청구되던 문제를 막는다.
+func TestBillPeriodsChain(t *testing.T) {
+	for bd := 1; bd <= 31; bd++ {
+		for sd := 1; sd <= 31; sd++ {
+			_, prevEnd := billPeriod(2025, time.December, bd, sd)
+			for m := 0; m < 48; m++ {
+				y, mon := 2026+m/12, time.Month(m%12+1)
+				s, e := billPeriod(y, mon, bd, sd)
+				if !s.Equal(prevEnd.AddDate(0, 0, 1)) {
+					t.Fatalf("결제일 %d 시작일 %d, %d-%02d: %s~%s 가 앞 기간 끝 %s 에 이어지지 않음",
+						bd, sd, y, mon, fmtDay(s), fmtDay(e), fmtDay(prevEnd))
+				}
+				if due := nominalDue(y, mon, bd); e.After(due.AddDate(0, 0, -7)) {
+					t.Fatalf("결제일 %d 시작일 %d: %s 결제인데 이용기간이 %s 에 끝남", bd, sd, fmtDay(due), fmtDay(e))
+				}
+				prevEnd = e
+			}
 		}
 	}
 }
@@ -120,6 +143,19 @@ func TestNextSalaryDate(t *testing.T) {
 		if got := fmtDay(nextSalaryDate(cal, date(c.today), 10, c.received)); got != c.want {
 			t.Errorf("today %s received=%v: got %s want %s", c.today, c.received, got, c.want)
 		}
+	}
+	// 월급일 1일: 2026-11-01 이 일요일이라 11월 월급이 10/30(금)에 들어온다
+	if got := fmtDay(nextSalaryDate(cal, date("2026-10-20"), 1, false)); got != "2026-10-30" {
+		t.Errorf("1일 월급, 10/20: %s", got)
+	}
+	if got := fmtDay(nextSalaryDate(cal, date("2026-10-31"), 1, false)); got != "2026-12-01" {
+		t.Errorf("1일 월급, 10/31: %s (지난 날짜가 나오면 안 됨)", got)
+	}
+	if got := fmtDay(nextSalaryDate(cal, date("2026-10-30"), 1, true)); got != "2026-12-01" {
+		t.Errorf("1일 월급, 10/30 받음: 그다음은 %s", got)
+	}
+	if got := fmtDay(lastSalaryDate(cal, date("2026-10-31"), 1)); got != "2026-10-30" {
+		t.Errorf("마지막 입금일: %s", got)
 	}
 }
 

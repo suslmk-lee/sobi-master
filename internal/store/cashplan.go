@@ -201,16 +201,35 @@ func nominalDue(y int, m time.Month, billingDay int) time.Time {
 	return clampDay(y, m, billingDay)
 }
 
-// billPeriod 는 약정 결제일 nominal 에 빠지는 이용기간 [시작, 끝] 이다.
-// 매월 S 일에 시작하는 이용 주기(perfPeriod 와 같은 방식) 중, 끝나는 날이 nominal−10일 이하인
-// 가장 최근 주기. 예: 결제일 11/1, S=19 → 9/19~10/18.
-func billPeriod(nominal time.Time, startDay int) (time.Time, time.Time) {
-	limit := nominal.AddDate(0, 0, -billCloseGapDays)
+// billPeriod 는 (y, m) 달 약정 결제일에 빠지는 이용기간 [시작, 끝] 이다. 매월 S 일에 시작하는 이용 주기
+// (perfPeriod 와 같은 방식) 중, 결제 달보다 billOffset 달 앞에 끝나는 주기. 예: 결제일 1일, S=19 →
+// 11월 결제는 9/19~10/18.
+func billPeriod(y int, m time.Month, billingDay, startDay int) (time.Time, time.Time) {
+	e := time.Date(y, m, 1, 0, 0, 0, 0, time.UTC).AddDate(0, -billOffset(billingDay, startDay), 0)
+	return cycleEndingIn(e.Year(), e.Month(), startDay)
+}
+
+// billOffset 은 이용기간이 끝나는 달에서 결제 달까지의 개월 수. 31일 달 다음 결제를 기준으로
+// "끝난 날이 결제일−10일 이하인 가장 늦은 주기"를 찾아 한 번 정하고 모든 달에 같게 쓴다. 달마다 날짜 차이로
+// 다시 정하면 2월 근처에서 한 주기가 두 청구서에 들어가고 다른 주기는 어디에도 안 들어간다
+// (예: 결제일 1일·S=21 이면 2/1·3/1 청구서가 둘 다 12/21~1/20 이 되던 문제).
+func billOffset(billingDay, startDay int) int {
+	n := nominalDue(2001, time.August, billingDay) // 7월(31일) 다음 결제
+	limit := n.AddDate(0, 0, -billCloseGapDays)
 	start, end := perfPeriod(limit, startDay)
 	if end.After(limit) {
-		start, end = perfPeriod(start.AddDate(0, 0, -1), startDay)
+		_, end = perfPeriod(start.AddDate(0, 0, -1), startDay)
 	}
-	return start, end
+	return (n.Year()*12 + int(n.Month())) - (end.Year()*12 + int(end.Month()))
+}
+
+// cycleEndingIn 은 시작일 startDay 이용 주기 중 (y, m) 달에 끝나는 주기.
+func cycleEndingIn(y int, m time.Month, startDay int) (time.Time, time.Time) {
+	if startDay <= 1 {
+		first := time.Date(y, m, 1, 0, 0, 0, 0, time.UTC)
+		return first, first.AddDate(0, 1, -1)
+	}
+	return perfPeriod(clampDay(y, m, startDay).AddDate(0, 0, -1), startDay)
 }
 
 // projectedBill 은 열린 이용기간의 예상 청구액: 지금까지 청구액 + 최근 일평균 지출 × 남은 일수.
@@ -244,15 +263,30 @@ func salaryDate(cal *holiday.Calendar, y int, m time.Month, day int) time.Time {
 	return cal.PrevBusinessDay(clampDay(y, m, day))
 }
 
-// nextSalaryDate 는 today 이후(오늘 포함) 첫 입금일. 이번 달 입금일이 이미 지났으면 다음 달.
-// received 가 true 이고 이번 달 입금일이 오늘이면 이미 받은 것이므로 다음 달.
+// nextSalaryDate 는 today 이후(오늘 포함) 첫 입금일. received 가 true 이고 입금일이 오늘이면 이미 받은 것이므로
+// 그다음 입금일. 달을 하나씩 넘기며 찾는다 — 월급일이 1일 같은 달 초면 다음 달 월급이 앞 영업일로 당겨져
+// 이번 달에 들어오기도 해서(11/1 일요일 → 10/30), '이번 달 아니면 다음 달'로는 지난 날짜가 나온다.
 func nextSalaryDate(cal *holiday.Calendar, today time.Time, day int, received bool) time.Time {
-	t0 := salaryDate(cal, today.Year(), today.Month(), day)
-	if t0.After(today) || (t0.Equal(today) && !received) {
-		return t0
+	var d time.Time
+	for i := 0; i < 3; i++ {
+		m := monthStart(today).AddDate(0, i, 0)
+		d = salaryDate(cal, m.Year(), m.Month(), day)
+		if d.After(today) || (d.Equal(today) && !received) {
+			break
+		}
 	}
-	n := monthStart(today).AddDate(0, 1, 0)
-	return salaryDate(cal, n.Year(), n.Month(), day)
+	return d
+}
+
+// lastSalaryDate 는 today 이전(오늘 포함) 마지막 입금일. 다음 달 월급이 당겨져 이미 들어왔으면 그날.
+func lastSalaryDate(cal *holiday.Calendar, today time.Time, day int) time.Time {
+	for i := 1; i >= -1; i-- {
+		m := monthStart(today).AddDate(0, i, 0)
+		if d := salaryDate(cal, m.Year(), m.Month(), day); !d.After(today) {
+			return d
+		}
+	}
+	return today
 }
 
 // ---- 청구서 ----
@@ -287,12 +321,11 @@ func (s *Store) cardDaySums(from, to string) (map[int64][]cardDay, error) {
 	}
 	instFrom := fmtDay(monthStart(fromT).AddDate(0, -installmentLookbackMonths, 0))
 	rows, err := s.query(`
-SELECT t.payment_method_id, t.date, COALESCE(SUM(t.amount),0),
-       COALESCE(SUM(t.amount) FILTER (WHERE t.paid_at <> ''),0), COUNT(*),
-       0, 0, '', 0, 0, 0
+SELECT t.payment_method_id, t.date, COALESCE(SUM(t.amount),0), 0, COUNT(*),
+       -1, 0, '', 0, 0, 0
 FROM transactions t
 JOIN payment_methods p ON p.id = t.payment_method_id AND p.type = 'card'
-WHERE t.direction='expense' AND t.installment_months = 0 AND t.date >= ? AND t.date <= ? AND `+transitTxFilter+`
+WHERE t.direction='expense' AND t.installment_months = 0 AND t.paid_at = '' AND t.date >= ? AND t.date <= ? AND `+transitTxFilter+`
 GROUP BY t.payment_method_id, t.date
 UNION ALL
 SELECT t.payment_method_id, t.date, t.amount, 0, 1,
@@ -300,14 +333,15 @@ SELECT t.payment_method_id, t.date, t.amount, 0, 1,
        p.statement_start_day, p.cycle_start_day, p.billing_day
 FROM transactions t
 JOIN payment_methods p ON p.id = t.payment_method_id AND p.type = 'card'
-WHERE t.direction='expense' AND t.installment_months > 0 AND t.date >= ? AND t.date <= ? AND `+transitTxFilter+`
-ORDER BY 1, 2`, from, to, instFrom, to)
+WHERE t.direction='expense' AND t.date <= ? AND `+transitTxFilter+`
+  AND (t.installment_months > 0 AND t.date >= ? OR t.installment_months = 0 AND t.paid_at <> '' AND t.date >= ?)
+ORDER BY 1, 2`, from, to, to, instFrom, from)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := map[int64][]cardDay{}
-	inst := map[int64]bool{} // 할부 회차를 넣은 카드 — 날짜순으로 다시 정렬해야 한다
+	inst := map[int64]bool{} // 한 줄씩 넣은 카드(할부 회차·갚은 일시불) — 날짜순으로 다시 정렬해야 한다
 	for rows.Next() {
 		var id int64
 		var d cardDay
@@ -318,10 +352,11 @@ ORDER BY 1, 2`, from, to, instFrom, to)
 			&months, &rateBP, &paidAt, &pm.StatementStartDay, &pm.CycleStartDay, &pm.BillingDay); err != nil {
 			return nil, err
 		}
-		if months == 0 {
+		if months < 0 { // 아직 안 갚은 일시불(날짜별 합계)
 			out[id] = append(out[id], d)
 			continue
 		}
+		// 할부, 또는 납부일을 적은 일시불(회차 하나짜리): 회차마다 갚았는지는 출금일과 견준다
 		bought, err := time.Parse(dateLayout, d.Date)
 		if err != nil {
 			continue
@@ -334,7 +369,7 @@ ORDER BY 1, 2`, from, to, instFrom, to)
 			cd := cardDay{Date: pd, Total: p.Amount, Count: 1}
 			if partPrepaid(paidAt, pm, p) {
 				cd.Prepaid = p.Amount
-			} else {
+			} else if months > 0 {
 				cd.Inst = p.Amount
 			}
 			out[id] = append(out[id], cd)
@@ -446,7 +481,12 @@ func (c *billCtx) bill(pm PaymentMethod, y int, m time.Month) CardBill {
 	// 해지된 카드는 앞으로 쓰지 않으므로 예상 지출을 더하지 않는다(해지 전 이용분만 청구).
 	if !b.Closed && !pm.IsClosed(fmtDay(c.today)) {
 		r := c.recentSpend(pm.ID)
-		remaining := int(end.Sub(c.today).Hours() / 24) // 내일부터 이용기간 끝까지
+		// 내일부터 이용기간 끝까지. 아직 시작 안 한 기간이면 시작일부터 — 그 앞날은 앞 청구서가 이미 예상한다.
+		from := c.today
+		if d := start.AddDate(0, 0, -1); d.After(from) {
+			from = d
+		}
+		remaining := int(end.Sub(from).Hours() / 24)
 		b.Projected = projectedBill(b.Due, r.Sum, r.Days, remaining)
 		if b.Projected > b.Due {
 			b.AvgDays, b.RemainDays = r.Days, remaining
@@ -457,7 +497,7 @@ func (c *billCtx) bill(pm PaymentMethod, y int, m time.Month) CardBill {
 
 // cardBillPeriod 는 카드 pm 의 (y, m) 달 결제일 청구서의 이용기간.
 func cardBillPeriod(pm PaymentMethod, y int, m time.Month) (start, end time.Time) {
-	return billPeriod(nominalDue(y, m, pm.BillingDay), StatementStartDay(pm))
+	return billPeriod(y, m, pm.BillingDay, StatementStartDay(pm))
 }
 
 // ---- 월급 ----
@@ -621,7 +661,7 @@ func (s *Store) BuildCashPlanWith(today time.Time, matched SubMatchFunc, loadDue
 	default:
 		plan.SalaryBasis = "설정값"
 	}
-	thisSalary := salaryDate(cal, today.Year(), today.Month(), settings.SalaryDay)
+	thisSalary := lastSalaryDate(cal, today, settings.SalaryDay)
 
 	// 청구서: 잔액 기준일 이전 달부터 오늘+3개월 뒤까지
 	fromMonth := monthStart(today).AddDate(0, -1, 0)
@@ -765,6 +805,10 @@ func (s *Store) BuildCashPlanWith(today time.Time, matched SubMatchFunc, loadDue
 		if b.DueDate < todayStr || b.DueDate > horizonStr || b.Projected == 0 {
 			continue
 		}
+		// 잔액을 적은 날 출금된 카드값은 그 잔액에 이미 빠져 있다(잔액 보정 adjust 와 같은 기준)
+		if bal != nil && b.DueDate <= bal.AsOf {
+			continue
+		}
 		events = append(events, CashEvent{
 			Date: b.DueDate, Kind: "card", Label: b.CardName,
 			Amount: -b.Projected, Estimated: !b.Closed, RefID: b.CardID,
@@ -782,7 +826,14 @@ func (s *Store) BuildCashPlanWith(today time.Time, matched SubMatchFunc, loadDue
 			})
 		}
 	}
-	events = append(events, subscriptionEvents(subs, posts, pms, cal, today, horizon, matched)...)
+	// 바구니 통장으로 나가는 정기결제는 그 통장에서 나간다 — 잔액 계산(basketTxFilter)처럼 일정에서도 뺀다
+	basketPMs := map[int64]bool{}
+	for _, b := range basketBook {
+		if b.Basket.PaymentMethodID != nil {
+			basketPMs[*b.Basket.PaymentMethodID] = true
+		}
+	}
+	events = append(events, subscriptionEvents(subs, posts, pms, basketPMs, cal, today, horizon, matched)...)
 	events = append(events, duesEvents(duesBook, pms, cal, today, horizon)...)
 	// 외화 매일 모으기로 앞으로 빠질 원화
 	events = append(events, fxCashEvents(fxPlans, fxRates, today, horizon)...)
@@ -819,8 +870,7 @@ func (s *Store) BuildCashPlanWith(today time.Time, matched SubMatchFunc, loadDue
 	}
 
 	// 카드값 통장: 다음 월급날 옮길 금액(그 월급으로 낼 카드값)과 지금 보관 중이어야 할 금액
-	afterNext := monthStart(nextSalary).AddDate(0, 1, 0)
-	salaryAfter := salaryDate(cal, afterNext.Year(), afterNext.Month(), settings.SalaryDay)
+	salaryAfter := nextSalaryDate(cal, nextSalary, settings.SalaryDay, true)
 	plan.SalaryTransfer = buildTransfer(bills, plan.NextSalary, fmtDay(salaryAfter))
 	plan.Holding = buildTransfer(bills, todayStr, plan.NextSalary)
 
@@ -895,7 +945,6 @@ type balanceFlows struct {
 func (s *Store) balanceFlows(asOf string, today time.Time) (balanceFlows, error) {
 	todayStr := fmtDay(today)
 	var f balanceFlows
-	var instPrepaid int64
 	err := parallel(
 		func() error {
 			return s.queryRow(`
@@ -905,29 +954,20 @@ FROM transactions t
 LEFT JOIN payment_methods p ON p.id = t.payment_method_id
 WHERE t.date > ? AND t.date <= ? AND `+transitTxFilter+` AND `+basketTxFilter, asOf, todayStr).Scan(&f.income, &f.outflow)
 		},
-		func() error {
-			return s.queryRow(`
-SELECT COALESCE(SUM(t.amount), 0)
-FROM transactions t
-JOIN payment_methods p ON p.id = t.payment_method_id
-WHERE t.direction='expense' AND p.type='card' AND t.installment_months = 0
-  AND t.paid_at > ? AND t.paid_at <= ? AND `+transitTxFilter, asOf, todayStr).Scan(&f.prepaid)
-		},
-		// 할부를 미리 갚으면 그날 남은 회차만 통장에서 나간다(이미 출금된 회차는 청구서로 빠졌다)
-		func() (err error) { instPrepaid, err = s.installmentPrepaid(asOf, todayStr); return },
+		// 카드값을 미리 갚으면 그날 아직 출금 전인 몫만 통장에서 나간다(이미 출금된 몫은 청구서로 빠졌다)
+		func() (err error) { f.prepaid, err = s.cardPrepaid(asOf, todayStr); return },
 	)
-	f.prepaid += instPrepaid
 	return f, err
 }
 
-// installmentPrepaid 는 납부일이 (asOf, today] 인 할부 거래에서 그날 갚은 회차 합계.
-func (s *Store) installmentPrepaid(asOf, todayStr string) (int64, error) {
+// cardPrepaid 는 납부일이 (asOf, today] 인 카드 거래에서 그날 갚은 몫의 합계. 일시불은 회차 하나짜리로 본다.
+func (s *Store) cardPrepaid(asOf, todayStr string) (int64, error) {
 	rows, err := s.query(`
 SELECT t.date, t.amount, t.installment_months, t.installment_rate_bp, t.paid_at,
        p.statement_start_day, p.cycle_start_day, p.billing_day
 FROM transactions t
 JOIN payment_methods p ON p.id = t.payment_method_id
-WHERE t.direction='expense' AND p.type='card' AND t.installment_months > 0
+WHERE t.direction='expense' AND p.type='card'
   AND t.paid_at > ? AND t.paid_at <= ? AND `+transitTxFilter, asOf, todayStr)
 	if err != nil {
 		return 0, err
@@ -970,7 +1010,7 @@ func (f balanceFlows) adjust(asOf string, today time.Time, bills []CardBill) int
 
 // subscriptionEvents 는 카드가 아닌 결제수단(없음/현금/계좌)으로 나가는 정기결제의 예정 출금.
 // 카드 정기결제는 카드 청구서에 들어가므로 따로 보여 주지 않는다.
-func subscriptionEvents(subs []Subscription, posts map[int64]map[string]SubPost, pms []PaymentMethod,
+func subscriptionEvents(subs []Subscription, posts map[int64]map[string]SubPost, pms []PaymentMethod, basketPMs map[int64]bool,
 	cal *holiday.Calendar, today, horizon time.Time, matched SubMatchFunc) []CashEvent {
 	pmType := map[int64]string{}
 	for _, p := range pms {
@@ -982,7 +1022,7 @@ func subscriptionEvents(subs []Subscription, posts map[int64]map[string]SubPost,
 		if !sub.Active {
 			continue
 		}
-		if sub.PaymentMethodID != nil && pmType[*sub.PaymentMethodID] == "card" {
+		if sub.PaymentMethodID != nil && (pmType[*sub.PaymentMethodID] == "card" || basketPMs[*sub.PaymentMethodID]) {
 			continue
 		}
 		// 지난달 결제일이 밀려 이번 달로 넘어온 경우까지 보려고 한 달 앞에서 시작한다.
