@@ -16,7 +16,17 @@ import { ArrowDownLeft, History, Pencil, PiggyBank, Plus, Trash2, X } from "luci
 import IconTile from "../components/ui/IconTile";
 import Modal, { Field, Segmented } from "../components/ui/Modal";
 import { useConfirm } from "../ConfirmModal";
-import { categoryOptions, formatAmount, methodLabel, parseAmount, Refs, today, won } from "../lib";
+import {
+  categoryOptions,
+  formatAmount,
+  methodLabel,
+  parseAmount,
+  Refs,
+  today,
+  won,
+  shortDate,
+  signedWon,
+} from "../lib";
 import DateInput from "../components/ui/DateInput";
 
 // ---------- 목돈 바구니 ----------
@@ -29,9 +39,7 @@ const ENTRY_LABEL: Record<string, string> = { open: "처음 잔액", fill: "채�
 const MONTHS = Array.from({ length: 12 }, (_, i) => i + 1);
 const DAYS = Array.from({ length: 31 }, (_, i) => i + 1);
 
-const shortDate = (d: string) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : "");
 const monthOf = (ym: string) => `${Number(ym.slice(5, 7))}월`;
-const signedWon = (n: number) => (n > 0 ? "+" : n < 0 ? "−" : "") + won(Math.abs(n));
 
 type ItemRow = { id: number; name: string; month: number; day: number; amount: string };
 // catHint: 새 바구니에 미리 이어 둘 카테고리(이름에 이 말이 들어간 주 카테고리)

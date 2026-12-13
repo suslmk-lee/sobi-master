@@ -190,11 +190,10 @@ func validBasketKind(k string) bool { return k == BasketScheduled || k == Basket
 
 // basketDay 는 y년 m월 day 일(말일보다 크거나 0 이하면 말일 — 항목의 0 은 '말일까지').
 func basketDay(y int, m time.Month, day int) time.Time {
-	last := time.Date(y, m+1, 0, 0, 0, 0, 0, time.UTC).Day()
-	if day <= 0 || day > last {
-		day = last
+	if day <= 0 {
+		day = 31
 	}
-	return time.Date(y, m, day, 0, 0, 0, 0, time.UTC)
+	return clampDay(y, m, day)
 }
 
 // basketFillDate 는 ym 달 채우는 날: FillDay(말일 보정), 쉬는 날이면 다음 영업일(자동이체가 그날 나간다).
@@ -248,7 +247,7 @@ func BuildBasketStatus(b Basket, entries []BasketEntry, today time.Time, cal *ho
 	// 앞으로의 채우는 날: 이번 달부터, 이미 자동 기록한 달과 지난 날은 빼고
 	curYM := today.Format("2006-01")
 	var fills []string
-	for ym, n := curYM, 0; n <= basketHorizonMonths; ym, n = addYM(ym, 1), n+1 {
+	for ym, n := curYM, 0; n <= basketHorizonMonths; ym, n = AddYM(ym, 1), n+1 {
 		if autoDone[ym] {
 			continue
 		}
@@ -284,7 +283,7 @@ func BuildBasketStatus(b Basket, entries []BasketEntry, today time.Time, cal *ho
 			st.AnnualTotal += it.Amount
 		}
 		// 앞으로 12개월 마감(이번 달 포함). 마감일이 지난 건 이미 냈다고 본다.
-		for ym, n := curYM, 0; n < basketHorizonMonths; ym, n = addYM(ym, 1), n+1 {
+		for ym, n := curYM, 0; n < basketHorizonMonths; ym, n = AddYM(ym, 1), n+1 {
 			t, _ := time.Parse("2006-01", ym)
 			for _, it := range b.Items {
 				if int(t.Month()) != it.Month {
@@ -425,7 +424,7 @@ func nextFillSince(b Basket, today time.Time, cal *holiday.Calendar) string {
 	if d, err := basketFillDate(b, cur, cal); err == nil && fmtDay(d) > fmtDay(today) {
 		return cur
 	}
-	return addYM(cur, 1)
+	return AddYM(cur, 1)
 }
 
 // SaveBasket 은 바구니를 추가하거나 고친다. 새로 만들 때 opening 은 지금 통장에 들어 있는 돈(장부의 시작).
@@ -642,7 +641,7 @@ func (s *Store) AddBasketEntry(e BasketEntry) (BasketEntry, error) {
 				return e, fmt.Errorf("지출 거래만 바구니에서 낼 수 있습니다")
 			}
 			if e.Amount > t.Amount {
-				return e, fmt.Errorf("꺼낸 금액이 거래 금액(%s원)보다 클 수 없습니다", commaInt(t.Amount))
+				return e, fmt.Errorf("꺼낸 금액이 거래 금액(%s원)보다 클 수 없습니다", CommaInt(t.Amount))
 			}
 		}
 		if b.Kind != BasketScheduled || e.ItemID == nil {
@@ -708,7 +707,7 @@ func (s *Store) RunBaskets(today time.Time) (int, error) {
 		if !b.Active || !b.AutoFill || b.Monthly <= 0 || b.FillSince == "" {
 			continue
 		}
-		for ym, k := b.FillSince, 0; ym <= curYM && k < maxDuesMonths; ym, k = addYM(ym, 1), k+1 {
+		for ym, k := b.FillSince, 0; ym <= curYM && k < maxDuesMonths; ym, k = AddYM(ym, 1), k+1 {
 			d, err := basketFillDate(b, ym, cal)
 			if err != nil || fmtDay(d) > todayStr {
 				continue
@@ -814,7 +813,7 @@ func basketEvents(book []BasketStatus, cal *holiday.Calendar, today, horizon tim
 			continue
 		}
 		done := st.autoDone
-		for ym, n := today.Format("2006-01"), 0; n < 14; ym, n = addYM(ym, 1), n+1 {
+		for ym, n := today.Format("2006-01"), 0; n < 14; ym, n = AddYM(ym, 1), n+1 {
 			if done[ym] {
 				continue
 			}

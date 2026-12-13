@@ -101,9 +101,9 @@ func TestDuesSaveAndLinks(t *testing.T) {
 	if err := st.SetDuesLink(sub.ID, inc, DuesLinkInclude); err == nil {
 		t.Fatal("수입 거래가 회비로 연결됨")
 	}
-	byTx, err := st.DuesLinksFor([]int64{other, txID})
-	if err != nil || len(byTx) != 2 || byTx[other].State != DuesLinkExclude {
-		t.Fatalf("DuesLinksFor: %+v %v", byTx, err)
+	saved, err := st.DeletedLinksFor([]int64{other, txID})
+	if err != nil || len(saved.Dues) != 2 || saved.Dues[other].State != DuesLinkExclude {
+		t.Fatalf("DeletedLinksFor: %+v %v", saved.Dues, err)
 	}
 	if err := st.ClearDuesLink(other); err != nil {
 		t.Fatal(err)
@@ -113,8 +113,8 @@ func TestDuesSaveAndLinks(t *testing.T) {
 		t.Fatal("되돌리기 실패")
 	}
 
-	// 거래를 지우면 연결도 지워지고, 되살린 거래에 연결을 복원할 수 있다
-	saved := byTx[txID]
+	// 거래를 지우면 연결도 지워지고, 삭제 취소로 같은 번호에 연결이 돌아온다
+	delete(saved.Dues, other)
 	if err := st.DeleteTransaction(txID); err != nil {
 		t.Fatal(err)
 	}
@@ -122,12 +122,12 @@ func TestDuesSaveAndLinks(t *testing.T) {
 	if _, ok := links[txID]; ok {
 		t.Fatal("거래를 지웠는데 연결이 남음")
 	}
-	newID, _ := st.AddTransaction(tx)
-	if err := st.RestoreDuesLink(newID, saved); err != nil {
+	tx.ID = txID
+	if err := st.RestoreDeleted([]Transaction{tx}, saved); err != nil {
 		t.Fatal(err)
 	}
 	links, _ = st.DuesLinks()
-	if links[newID].State != DuesLinkInclude {
+	if links[txID].State != DuesLinkInclude {
 		t.Fatalf("복원 실패: %+v", links)
 	}
 

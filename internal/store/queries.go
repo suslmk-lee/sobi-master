@@ -459,9 +459,7 @@ SELECT t.id, t.date, t.amount, t.direction, t.merchant, t.memo,
        t.member_id, t.category_id, t.payment_method_id, t.source, t.auto_classified,
        t.exclude_perf, t.paid_at, t.installment_months, t.installment_rate_bp,
        COALESCE(m.name, ''),
-       CASE WHEN c.id IS NULL THEN ''
-            WHEN cp.name IS NULL THEN c.name
-            ELSE cp.name || ' > ' || c.name END,
+       COALESCE(` + catFullName + `, ''),
        COALESCE(p.name, ''),
        -- 이 거래가 어떤 정기결제의 한 달치로 연결돼 있으면 그 이름. JOIN 대신 스칼라
        -- 하위 질의라 연결이 혹시 둘이어도 거래 행이 늘어나지 않는다.
@@ -655,11 +653,19 @@ func (s *Store) AddTransaction(t Transaction) (int64, error) {
 
 func (s *Store) UpdateTransaction(t Transaction) error {
 	months, rate := normInstallment(t)
+	// 선불권 충전 거래면 적립액도 새 금액으로 다시 계산한다(적립액은 늘 충전액과 선불권 보너스율로 정해진다 —
+	// prepaidCredit 과 같은 식, 반올림도 같다). 한 문장이라 일괄 분류에서도 왕복이 늘지 않는다.
 	_, err := s.exec(`
+WITH u AS (
 UPDATE transactions SET date=?, amount=?, direction=?, merchant=?, memo=?,
 	member_id=?, category_id=?, payment_method_id=?, auto_classified=?, exclude_perf=?, paid_at=?,
 	installment_months=?, installment_rate_bp=?
-WHERE id=?`,
+WHERE id=? RETURNING id, amount
+)
+UPDATE prepaid_charges pc SET credit = CASE WHEN pp.discount_mode IN ('bonus','both')
+	THEN u.amount + ROUND(u.amount * pp.bonus_bp / 10000.0)::bigint ELSE u.amount END
+FROM u, prepaid_passes pp
+WHERE pc.transaction_id = u.id AND pp.id = pc.pass_id`,
 		t.Date, t.Amount, t.Direction, strings.TrimSpace(t.Merchant), t.Memo,
 		nullableID(t.MemberID), nullableID(t.CategoryID), nullableID(t.PaymentMethodID),
 		boolToInt(t.AutoClassified), boolToInt(t.ExcludePerf), strings.TrimSpace(t.PaidAt),
@@ -882,14 +888,9 @@ func (s *Store) MonthlySummary(year, month int) (MonthlySummary, error) {
 
 	// 서로 상관없는 집계 6개 — 동시에 돌린다(각자 sum 의 다른 칸에만 쓴다)
 	err := parallel(
-		func() error {
-			return s.queryRow(`
-SELECT
-	COALESCE(SUM(CASE WHEN direction='income'   THEN amount END), 0),
-	COALESCE(SUM(CASE WHEN direction='expense'  THEN amount END), 0),
-	COALESCE(SUM(CASE WHEN direction='transfer' THEN amount END), 0)
-FROM transactions WHERE date LIKE ?`, prefix).
-				Scan(&sum.TotalIncome, &sum.TotalExpense, &sum.TotalTransfer)
+		func() (err error) {
+			sum.TotalIncome, sum.TotalExpense, sum.TotalTransfer, err = s.totalsLike(prefix)
+			return
 		},
 		func() (err error) { sum.BasketExpense, err = s.basketSpentIn(prefix); return },
 		func() (err error) {
@@ -935,3 +936,7 @@ func boolToInt(b bool) int {
 	}
 	return 0
 }
+
+// catFullName 은 거래 카테고리의 표시 이름 SQL: 부면 "주 > 부", 주면 그 이름, 카테고리가 없으면 NULL.
+// c 는 categories, cp 는 그 부모(LEFT JOIN) 별칭이어야 한다.
+const catFullName = `COALESCE(cp.name || ' > ' || c.name, c.name)`

@@ -39,7 +39,16 @@ import {
   Wallet,
   type LucideIcon,
 } from "lucide-react";
-import { Refs, formatAmount, parseAmount, today as todayStr, won } from "../lib";
+import {
+  Refs,
+  formatAmount,
+  parseAmount,
+  today as todayStr,
+  won,
+  WEEKDAYS,
+  shortDate,
+  daysUntil,
+} from "../lib";
 import { cached, refresh } from "../screenCache";
 import IconTile from "../components/ui/IconTile";
 import PlannedSection from "../PlannedSection";
@@ -53,16 +62,12 @@ import TxDrillModal from "../TxDrillModal";
 import EditModal from "../EditModal";
 import DateInput from "../components/ui/DateInput";
 
-const DOW = ["일", "월", "화", "수", "목", "금", "토"];
 const parse = (d: string) => new Date(d + "T00:00:00");
 // "2026-11-01" → "11월 1일 (일)"
 const dateLabel = (d: string) => {
   const x = parse(d);
-  return `${x.getMonth() + 1}월 ${x.getDate()}일 (${DOW[x.getDay()]})`;
+  return `${x.getMonth() + 1}월 ${x.getDate()}일 (${WEEKDAYS[x.getDay()]})`;
 };
-const shortDate = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
-const dday = (d: string, base: string) =>
-  Math.round((parse(d).getTime() - parse(base).getTime()) / 86400000);
 const ddayText = (n: number) => (n === 0 ? "D-day" : n > 0 ? `D-${n}` : `D+${-n}`);
 const signed = (n: number) => (n >= 0 ? "+" : "−") + won(Math.abs(n));
 
@@ -877,7 +882,7 @@ export default function CashPlanPage({ refs, goSubscriptions }: { refs: Refs; go
   const nominal = plan.nextDueBills.find((b) => b.nominalDue !== b.dueDate)?.nominalDue;
   const nextEstimated = plan.nextDueBills.some((b) => !b.closed);
   const followingEstimated = plan.followingBills.some((b) => !b.closed);
-  const daysToNextDue = plan.nextDue ? dday(plan.nextDue, plan.today) : 0;
+  const daysToNextDue = plan.nextDue ? daysUntil(plan.nextDue, plan.today) : 0;
   const lowTone =
     plan.lowestBalance < 0 ? "text-rose-300" : plan.lowestBalance < reserveAmt ? "text-amber-300" : "text-white";
 
@@ -989,7 +994,7 @@ export default function CashPlanPage({ refs, goSubscriptions }: { refs: Refs; go
           <p className="num text-xl font-light tracking-tight text-emerald-300">
             {plan.nextSalary ? shortDate(plan.nextSalary) : "-"}
             {plan.nextSalary && (
-              <span className="ml-2 text-sm text-zinc-400">{ddayText(dday(plan.nextSalary, plan.today))}</span>
+              <span className="ml-2 text-sm text-zinc-400">{ddayText(daysUntil(plan.nextSalary, plan.today))}</span>
             )}
           </p>
           <p className="num text-xs text-zinc-500">
@@ -1015,7 +1020,7 @@ export default function CashPlanPage({ refs, goSubscriptions }: { refs: Refs; go
             {plan.followingDue ? shortDate(plan.followingDue) : "-"}
             {plan.followingDue && (
               <span className="ml-2 text-sm text-zinc-400">
-                {ddayText(dday(plan.followingDue, plan.today))}
+                {ddayText(daysUntil(plan.followingDue, plan.today))}
               </span>
             )}
           </p>
@@ -1082,7 +1087,7 @@ export default function CashPlanPage({ refs, goSubscriptions }: { refs: Refs; go
             {groups.map((g) => (
               <div key={g.date}>
                 <p className="label-mono !normal-case mb-1.5">
-                  {dateLabel(g.date)} · {ddayText(dday(g.date, plan.today))}
+                  {dateLabel(g.date)} · {ddayText(daysUntil(g.date, plan.today))}
                 </p>
                 <div className="surface-inset divide-y divide-white/[0.06]">
                   {groupByIssuer(g.events, issuerOf).map((item, i) => {

@@ -141,9 +141,8 @@ type YearSummary struct {
 	ByCategory    []NamedAmount `json:"byCategory"` // 연간 지출 카테고리별(내림차순)
 }
 
-// yearTotals 는 한 해의 수입/지출/이체 합계.
-func (s *Store) yearTotals(year int) (inc, exp, tr int64, err error) {
-	prefix := fmt.Sprintf("%04d", year) + "-%"
+// totalsLike 는 날짜가 prefix(LIKE 패턴, "2026-%" · "2026-10%")에 드는 거래의 수입/지출/이체 합계.
+func (s *Store) totalsLike(prefix string) (inc, exp, tr int64, err error) {
 	err = s.queryRow(`
 SELECT
 	COALESCE(SUM(CASE WHEN direction='income'   THEN amount END), 0),
@@ -194,7 +193,7 @@ FROM transactions WHERE date LIKE ? GROUP BY 1, 2`, prefix)
 		return out, err
 	}
 
-	pi, pe, pt, err := s.yearTotals(year - 1)
+	pi, pe, pt, err := s.totalsLike(fmt.Sprintf("%04d-%%", year-1))
 	if err != nil {
 		return out, err
 	}
@@ -318,9 +317,7 @@ const (
 // joinCategory 로 c(카테고리)·cp(상위) 가 조인돼 있어야 한다.
 func catNameExpr(level string) string {
 	if level == CatLevelSub {
-		return `CASE WHEN c.id IS NULL THEN '(미분류)'
-                WHEN cp.name IS NULL THEN c.name
-                ELSE cp.name || ' > ' || c.name END`
+		return "COALESCE(" + catFullName + ", '(미분류)')"
 	}
 	return nameCategory
 }
@@ -503,59 +500,6 @@ func (s *Store) CumulativeCompare(year, month int, today time.Time) (CumCompare,
 		Current:    cumulativeFill(cur, days),
 		Previous:   cumulativeFill(prev, days),
 	}, nil
-}
-
-// WeekdayAvg 는 요일별 평균 지출. Avg 는 그 요일이 해당 월에 등장한 날 수(Count)로 나눈 값.
-type WeekdayAvg struct {
-	Weekday int   `json:"weekday"` // 0=일 ... 6=토
-	Total   int64 `json:"total"`
-	Count   int   `json:"count"`
-	Avg     int64 `json:"avg"`
-}
-
-// WeekdayAverages 는 해당 월의 요일별 평균 지출을 돌려준다(일~토 7칸 고정).
-func (s *Store) WeekdayAverages(year, month int) ([]WeekdayAvg, error) {
-	out := make([]WeekdayAvg, 7)
-	for i := range out {
-		out[i].Weekday = i
-	}
-
-	first := time.Date(year, time.Month(month), 1, 0, 0, 0, 0, time.UTC)
-	lastDay := time.Date(year, time.Month(month)+1, 0, 0, 0, 0, 0, time.UTC).Day()
-	for d := 0; d < lastDay; d++ {
-		wd := int(first.AddDate(0, 0, d).Weekday())
-		out[wd].Count++
-	}
-
-	prefix := fmt.Sprintf("%04d-%02d", year, month) + "%"
-	rows, err := s.query(`
-SELECT EXTRACT(DOW FROM date::date)::int AS dow, SUM(amount)
-FROM transactions
-WHERE date LIKE ? AND direction='expense'
-GROUP BY 1`, prefix)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var dow int
-		var amt int64
-		if err := rows.Scan(&dow, &amt); err != nil {
-			return nil, err
-		}
-		if dow >= 0 && dow <= 6 {
-			out[dow].Total = amt
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	for i := range out {
-		if out[i].Count > 0 {
-			out[i].Avg = out[i].Total / int64(out[i].Count)
-		}
-	}
-	return out, nil
 }
 
 // CategoryTrend 는 (year, month)를 마지막으로 하는 최근 n개월의 카테고리별 월별 지출 추이.
@@ -961,8 +905,10 @@ type CategoryDetail struct {
 	Prev         int64         `json:"prev"`      // 비교 기간 지출
 	Share        int           `json:"share"`     // 기간 총지출 대비 비중(%)
 	Budget       int64         `json:"budget"`    // 유효 예산(월 기간만, 없으면 0)
-	BudgetPct    int           `json:"budgetPct"` // 예산 사용률(%)
-	Over         bool          `json:"over"`      // 예산 초과
+	// BudgetSpent 는 예산 판정에 쓰는 지출: 바구니에서 낸 몫을 뺀 것(예산 화면 BudgetStatuses 와 같은 식).
+	BudgetSpent int64 `json:"budgetSpent"`
+	BudgetPct   int   `json:"budgetPct"` // 예산 사용률(%)
+	Over        bool  `json:"over"`      // 예산 초과
 	ByMember     []NamedAmount `json:"byMember"`
 	ByPayment    []NamedAmount `json:"byPayment"`
 	TopMerchants []NamedAmount `json:"topMerchants"`
@@ -1129,6 +1075,12 @@ WHERE `+catScope+` AND direction='expense' AND date >= ? AND date <= ?`,
 		},
 		func() error {
 			return s.queryRow(`
+SELECT COALESCE(SUM(`+netSpend+`),0) FROM transactions t `+basketSpendJoin+`
+WHERE `+catScopeT+` AND t.direction='expense' AND t.date >= ? AND t.date <= ?`,
+				categoryID, categoryID, fromS, toS).Scan(&d.BudgetSpent)
+		},
+		func() error {
+			return s.queryRow(`
 SELECT COALESCE(SUM(amount),0) FROM transactions
 WHERE `+catScope+` AND direction='expense' AND date >= ? AND date <= ?`,
 				categoryID, categoryID, pFromS, pToS).Scan(&d.Prev)
@@ -1229,8 +1181,8 @@ GROUP BY 1`, months[0], months[n-1])
 		d.Budget = amt
 	}
 	if d.Budget > 0 {
-		d.BudgetPct = int(d.Total * 100 / d.Budget)
-		d.Over = d.Total > d.Budget
+		d.BudgetPct = int(d.BudgetSpent * 100 / d.Budget)
+		d.Over = d.BudgetSpent > d.Budget
 	}
 	d.BySub = []NamedAmount{}
 	if d.IsMain && bySub != nil {

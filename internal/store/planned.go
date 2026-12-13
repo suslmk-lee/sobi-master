@@ -67,7 +67,7 @@ type PlannedExpense struct {
 
 const plannedSelect = `
 SELECT p.id, p.date, p.name, p.amount, p.category_id, p.member_id, p.basket_id, p.memo, p.status, p.transaction_id,
-       COALESCE(b.name, ''), COALESCE(cp.name || ' > ' || c.name, c.name, ''),
+       COALESCE(b.name, ''), COALESCE(` + catFullName + `, ''),
        COALESCE(t.date, ''), COALESCE(t.amount, 0), COALESCE(t.merchant, '')
 FROM planned_expenses p
 LEFT JOIN baskets b ON b.id = p.basket_id
@@ -263,11 +263,18 @@ func (s *Store) SettlePlannedExpense(id, txID int64, moved bool) (PlannedExpense
 		return p, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(pq(`UPDATE planned_expenses SET status='done', transaction_id=? WHERE id=?`), txID, id); err != nil {
+	// 아직 열려 있을 때만 끝낸다 — 두 PC 가 동시에 "냈어요"를 눌러도 한쪽만 통과해 바구니 꺼냄이 두 번 남지 않는다
+	res, err := tx.Exec(pq(`UPDATE planned_expenses SET status='done', transaction_id=? WHERE id=? AND status=?`), txID, id, PlannedOpen)
+	if err != nil {
 		if strings.Contains(err.Error(), "idx_planned_tx") {
 			return p, fmt.Errorf("이 거래는 이미 다른 예정 지출에 연결돼 있습니다")
 		}
 		return p, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return p, err
+	} else if n == 0 {
+		return p, fmt.Errorf("이미 끝낸 예정 지출입니다")
 	}
 	if p.BasketID != nil {
 		var other sql.NullInt64

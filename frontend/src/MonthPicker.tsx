@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { CalendarCheck, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { pad2 } from "./lib";
 
 // 월 선택기.
 //
@@ -12,7 +13,6 @@ import { CalendarCheck, ChevronDown, ChevronLeft, ChevronRight } from "lucide-re
 //
 // value 는 "YYYY-MM", onChange 도 같은 형식으로 돌려준다.
 
-const pad2 = (n: number) => String(n).padStart(2, "0");
 const ymOf = (y: number, m: number) => `${y}-${pad2(m)}`;
 
 function parseYm(value: string): { y: number; m: number } {

@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
-import { GetHolidays } from "../wailsjs/go/main/App";
+import { holidaysOf } from "./components/ui/DateInput";
 import { store } from "../wailsjs/go/models";
-import { won } from "./lib";
+import {
+  won,
+  WEEKDAYS,
+} from "./lib";
 import { compact, cv } from "./charts";
 
 // 지출 달력 — 이번 달을 달력으로 펼쳐 날마다 쓴 금액을 색 진하기로 보여 준다.
@@ -11,7 +14,6 @@ import { compact, cv } from "./charts";
 // 일별 금액은 전월 비교용 누적 데이터의 하루 차이로 구한다 — 따로 조회하지 않는다.
 // 색 진하기는 제곱근 척도(강조색 알파 단계): 큰 날 하루가 나머지를 모두 흐리게 만들지 않게 한다.
 
-const WD = ["일", "월", "화", "수", "목", "금", "토"];
 
 export default function SpendCalendar({
   data,
@@ -28,13 +30,11 @@ export default function SpendCalendar({
 
   const [holidays, setHolidays] = useState<Record<string, string>>({});
   useEffect(() => {
-    GetHolidays(y)
-      .then((h) => {
-        const map: Record<string, string> = {};
-        for (const e of h.entries ?? []) if (!e.off) map[e.date] = e.name;
-        setHolidays(map);
-      })
-      .catch(() => setHolidays({}));
+    let alive = true;
+    holidaysOf(y).then((h) => alive && setHolidays(h)); // 달력들이 같은 해 공휴일을 한 번만 받아 나눠 쓴다
+    return () => {
+      alive = false;
+    };
   }, [y]);
 
   const daily = Array.from({ length: days }, (_, i) => {
@@ -54,7 +54,7 @@ export default function SpendCalendar({
   return (
     <div>
       <div className="grid grid-cols-7 gap-[2px] mb-[2px]">
-        {WD.map((w, i) => (
+        {WEEKDAYS.map((w, i) => (
           <span
             key={w}
             className={`label-mono text-center py-1 ${i === 0 ? "!text-rose-400" : i === 6 ? "!text-sky-400" : ""}`}
@@ -74,7 +74,7 @@ export default function SpendCalendar({
           const holiday = holidays[date];
           const future = d > upto;
           const lv = amt > 0 ? Math.sqrt(amt / max) : 0;
-          const label = `${m}월 ${d}일 (${WD[wd]})`;
+          const label = `${m}월 ${d}일 (${WEEKDAYS[wd]})`;
           const numColor = wd === 0 || holiday ? "text-rose-400" : wd === 6 ? "text-sky-400" : "text-zinc-300";
           const ring =
             inProgress && d === upto

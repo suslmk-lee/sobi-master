@@ -37,8 +37,14 @@ import {
   ListTransactions,
 } from "../../wailsjs/go/main/App";
 import { app, store } from "../../wailsjs/go/models";
-import { categoryOptions, Refs, today, won } from "../lib";
-import { cached, refresh } from "../screenCache";
+import {
+  categoryOptions,
+  Refs,
+  today,
+  won,
+  monthLabel,
+} from "../lib";
+import { cached, refresh, useLatest } from "../screenCache";
 import MonthPicker from "../MonthPicker";
 import Bars from "../Bars";
 import EditModal from "../EditModal";
@@ -85,7 +91,6 @@ const DIM_LABEL: { key: Dim; label: string }[] = [
 
 
 // "2026-03" → "3월"
-const monthLabel = (ym: string) => `${Number(ym.slice(5))}월`;
 
 // 전년 대비 증감 배지
 function Yoy({ cur, prev, goodWhenDown }: { cur: number; prev: number; goodWhenDown?: boolean }) {
@@ -196,7 +201,9 @@ export default function StatsPage({
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
 
+  const begin = useLatest();
   const load = useCallback(async () => {
+    const latest = begin();
     const [y, m] = month.split("-").map(Number);
     const fetchAll = () =>
       Promise.all([
@@ -236,14 +243,16 @@ export default function StatsPage({
     if (hit) apply(hit);
     setLoading(!hit);
     try {
-      apply(await refresh(key, fetchAll));
+      const d = await refresh(key, fetchAll);
+      if (!latest()) return;
+      apply(d);
       setErr("");
     } catch (e: any) {
-      setErr(String(e));
+      if (latest()) setErr(String(e));
     } finally {
-      setLoading(false);
+      if (latest()) setLoading(false);
     }
-  }, [month, catLevel, bump]);
+  }, [month, catLevel, bump, begin]);
 
   // 보이는 화면의 데이터만 읽는다(서브메뉴를 바꾸면 그 화면 기준으로 새로 읽는다)
   useEffect(() => {
@@ -259,18 +268,26 @@ export default function StatsPage({
   useEffect(() => {
     if (catId === 0 || view !== "category") return;
     const [y, m] = month.split("-").map(Number);
+    let live = true; // 늦게 온 이전 조건의 응답이 덮어쓰지 않게
     GetCategoryDetail(y, m, catId, catPeriod)
-      .then(setDetail)
-      .catch(() => setDetail(null));
+      .then((v) => live && setDetail(v))
+      .catch(() => live && setDetail(null));
+    return () => {
+      live = false;
+    };
   }, [view, month, catId, catPeriod, bump]);
 
   // 선택 카테고리의 월 × 항목 표 (기간 토글과 무관하게 항상 최근 N개월 기준)
   useEffect(() => {
     if (catId === 0 || view !== "category") return;
     const [y, m] = month.split("-").map(Number);
+    let live = true; // 늦게 온 이전 조건의 응답이 덮어쓰지 않게
     GetCategoryMonthly(y, m, catMonths, catId, catBy)
-      .then(setCatMonthly)
-      .catch(() => setCatMonthly(null));
+      .then((v) => live && setCatMonthly(v))
+      .catch(() => live && setCatMonthly(null));
+    return () => {
+      live = false;
+    };
   }, [view, month, catId, catBy, catMonths, bump]);
 
   // 기준·카테고리를 바꾸면 다시 상위 항목부터 보고, 열려 있던 드릴다운은 닫는다
@@ -281,11 +298,13 @@ export default function StatsPage({
 
   // 드릴다운: 고른 칸의 거래 목록.
   // 집계와 같은 기준으로 되짚어야 칸 금액과 목록 합계가 맞으므로 표마다 전용 조회를 쓴다.
+  const beginDrill = useLatest();
   const loadDrill = useCallback(async () => {
+    const latest = beginDrill();
     if (!drill) return;
     const [y, m] = month.split("-").map(Number);
     try {
-      setDrillTx(
+      const list =
         drill.kind === "day"
           ? await ListTransactions(
               new store.TxFilter({ from: drill.key, to: drill.key, direction: "expense", sort: "amount_desc" })
@@ -296,12 +315,12 @@ export default function StatsPage({
           ? []
           : drill.kind === "detail"
           ? await GetCategoryDetailTx(y, m, catId, catPeriod, drill.by ?? "member", drill.key)
-          : await GetCategoryMonthlyTx(drill.ym, catId, catBy, drill.key)
-      );
+          : await GetCategoryMonthlyTx(drill.ym, catId, catBy, drill.key);
+      if (latest()) setDrillTx(list);
     } catch {
-      setDrillTx([]);
+      if (latest()) setDrillTx([]);
     }
-  }, [drill, catId, catBy, catLevel, catPeriod, month]);
+  }, [drill, catId, catBy, catLevel, catPeriod, month, beginDrill]);
 
   useEffect(() => {
     loadDrill();
@@ -720,7 +739,10 @@ export default function StatsPage({
                       >
                         {detail.budgetPct}%
                       </p>
-                      <p className="num text-xs text-zinc-500">{won(detail.total)} / {won(detail.budget)}</p>
+                      <p className="num text-xs text-zinc-500">
+                        {won(detail.budgetSpent)} / {won(detail.budget)}
+                        {detail.budgetSpent !== detail.total && " · 바구니 몫 뺌"}
+                      </p>
                     </>
                   ) : (
                     <p className="text-sm text-zinc-500">

@@ -170,7 +170,7 @@ func commuteUsage(sub Subscription, ym string, cal *holiday.Calendar, over map[s
 		u.Refund = kpassRefund(sub, u.Fare, u.Trips)
 	}
 	if cal != nil {
-		u.ChargeDate, _ = transitDate(sub, addYM(ym, 1), cal)
+		u.ChargeDate, _ = transitDate(sub, AddYM(ym, 1), cal)
 	}
 	return u
 }
@@ -187,7 +187,7 @@ func transitEstimateFor(sub Subscription, months []TransitMonth, ym string, cal 
 		}
 		return avgFare, avgRefund, basis
 	}
-	u := commuteUsage(sub, addYM(ym, -1), cal, over, "")
+	u := commuteUsage(sub, AddYM(ym, -1), cal, over, "")
 	fare = u.Fare
 	switch {
 	case sub.hasRefundRule():
@@ -302,7 +302,7 @@ func (s *Store) CommuteCalendar(ym string, today time.Time) ([]CommuteCal, error
 			Days:  commuteMonth(sub, ym, cal, over),
 			Usage: commuteUsage(sub, ym, cal, over, today.Format(dateLayout)),
 		}
-		charge := addYM(ym, 1)
+		charge := AddYM(ym, 1)
 		for _, m := range months {
 			if m.YM == charge && !m.Estimated {
 				c.Confirmed = true

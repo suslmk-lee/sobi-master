@@ -144,9 +144,7 @@ SELECT s.id, s.name, s.merchant, s.amount, s.cycle, s.billing_day, s.billing_mon
        s.category_id, s.member_id, s.payment_method_id, s.memo, s.active, s.auto_post, s.auto_since,
        s.kind, s.paid_through, s.paid_through_at, s.paid_through_tx,
        s.commute_fare, s.commute_trips, s.commute_weekdays, s.refund_rate_bp, s.refund_base,
-       CASE WHEN c.id IS NULL THEN ''
-            WHEN cp.name IS NULL THEN c.name
-            ELSE cp.name || ' > ' || c.name END,
+       COALESCE(` + catFullName + `, ''),
        COALESCE(m.name, ''), COALESCE(p.name, '')
 FROM subscriptions s
 LEFT JOIN categories c ON c.id = s.category_id
@@ -234,10 +232,8 @@ func (s *Store) SaveSubscription(sub Subscription) (Subscription, error) {
 	if err := s.resolveAutoSince(&sub); err != nil {
 		return sub, err
 	}
-	if sub.Kind == KindTransit {
-		if err := s.resetTransitSinceOnResume(&sub); err != nil {
-			return sub, err
-		}
+	if err := s.resetSinceOnResume(&sub); err != nil {
+		return sub, err
 	}
 	args := []interface{}{
 		sub.Name, sub.Merchant, sub.Amount, sub.Cycle, sub.BillingDay, sub.BillingMonth,

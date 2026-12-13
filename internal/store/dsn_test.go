@@ -33,6 +33,11 @@ func TestNormalizeDSN(t *testing.T) {
 		}
 	}
 
+	// '#' 때문에 다시 인코딩할 때 '+' 가 공백이 되지 않는다
+	if cfg, err := pgconn.ParseConfig(normalizeDSN("postgresql://u:a#b+c@h:5432/db")); err != nil || cfg.Password != "a#b+c" {
+		t.Errorf("'+' 비밀번호: %q %v", cfg.Password, err)
+	}
+
 	// 비밀번호가 원본 그대로 복원되는지 (이중 인코딩 없음)
 	out := normalizeDSN("postgresql://u:p%40ss@h:5432/db")
 	cfg, _ := pgconn.ParseConfig(out)

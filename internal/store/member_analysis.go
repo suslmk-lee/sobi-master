@@ -517,7 +517,7 @@ SELECT ym, kind, SUM(amount) FROM (
 	// 기간의 큰 지출 (금액순 5건)
 	brows, err := s.query(`
 SELECT id, date, merchant, cat, amount FROM (
-  SELECT t.id, t.date, t.merchant, COALESCE(cp.name || ' > ' || c.name, c.name, '(미분류)') AS cat, t.amount,
+  SELECT t.id, t.date, t.merchant, COALESCE(` + catFullName + `, '(미분류)') AS cat, t.amount,
          `+spendKindExpr+` AS kind `+memberFrom+`
   WHERE t.direction = 'expense' AND t.member_id = ? AND t.date >= ? AND t.date <= ?
 ) x WHERE kind = 'big' ORDER BY amount DESC, date LIMIT 5`, memberID, a.From, a.To)

@@ -50,10 +50,11 @@ func encodeUserinfo(dsn string) string {
 		user, pass, hasPass = userinfo[:c], userinfo[c+1:], true
 	}
 	// 이미 인코딩돼 있을 수 있으니 디코드 시도 후 다시 인코딩 (이중 인코딩 방지)
-	if du, err := url.QueryUnescape(user); err == nil {
+	// PathUnescape: QueryUnescape 는 '+' 를 공백으로 바꿔 "a#b+c" 같은 비밀번호가 틀어진다
+	if du, err := url.PathUnescape(user); err == nil {
 		user = du
 	}
-	if dp, err := url.QueryUnescape(pass); err == nil {
+	if dp, err := url.PathUnescape(pass); err == nil {
 		pass = dp
 	}
 	var ui *url.Userinfo

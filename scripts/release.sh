@@ -5,6 +5,7 @@
 #   scripts/release.sh 1.1.0 arm64      # Apple Silicon 전용 DMG
 #
 # 하는 일
+#   0. Go 테스트를 돌린다(DB 테스트 포함 — 아래 "테스트" 참고). 실패하면 아무것도 바꾸지 않고 멈춘다
 #   1. wails.json 의 info.productVersion 을 새 버전으로 바꾼다 (앱 화면에 보이는 버전)
 #   2. scripts/build-dmg.sh 로 DMG 를 만든다
 #   3. scripts/build-windows.sh 로 Windows zip(sobi-<버전>-windows-amd64.zip)을 만든다 (맥에서 크로스 컴파일)
@@ -30,6 +31,33 @@ cd "$ROOT"
 if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
 	echo "$TAG 태그가 이미 있습니다" >&2
 	exit 1
+fi
+
+# 테스트가 실패하면 아무것도 바꾸지 않고 멈춘다. DB 테스트는 TEST_DATABASE_URL 이 있으면 그 DB 로,
+# 없으면 켜져 있는 Docker 에 잠깐 띄운 빈 Postgres 로 돌린다(Docker Desktop 을 대신 켜지는 않는다).
+echo "▶ 테스트"
+[ -f frontend/dist/index.html ] || { mkdir -p frontend/dist && echo '<!doctype html>' > frontend/dist/index.html; } # go:embed 용 자리
+if [ -n "${TEST_DATABASE_URL:-}" ]; then
+	go test -count=1 -p 1 ./...
+else
+	DOCKER="$(command -v docker || true)"
+	[ -z "$DOCKER" ] && [ -x /Applications/Docker.app/Contents/Resources/bin/docker ] && DOCKER=/Applications/Docker.app/Contents/Resources/bin/docker
+	if [ -n "$DOCKER" ] && "$DOCKER" info >/dev/null 2>&1; then
+		PGNAME="sobi-release-test-$$"
+		"$DOCKER" run -d --rm --name "$PGNAME" -e POSTGRES_PASSWORD=sobitest -p 127.0.0.1::5432 postgres:16-alpine >/dev/null
+		trap '"$DOCKER" stop "$PGNAME" >/dev/null 2>&1 || true' EXIT
+		for _ in $(seq 60); do "$DOCKER" exec "$PGNAME" pg_isready -U postgres >/dev/null 2>&1 && break; sleep 1; done
+		PGPORT="$("$DOCKER" port "$PGNAME" 5432/tcp | head -1 | sed 's/.*://')"
+		TEST_DATABASE_URL="postgres://postgres:sobitest@127.0.0.1:$PGPORT/postgres?sslmode=disable" go test -count=1 -p 1 ./...
+		"$DOCKER" stop "$PGNAME" >/dev/null 2>&1 || true
+		trap - EXIT
+	elif [ "${SKIP_DB_TESTS:-}" = 1 ]; then
+		echo "⚠ DB 테스트를 건너뜁니다(SKIP_DB_TESTS=1) — DB 없이 도는 테스트만 돌립니다" >&2
+		go test -count=1 ./...
+	else
+		echo "DB 테스트를 돌릴 곳이 없습니다: TEST_DATABASE_URL 을 주거나 Docker Desktop 을 켜세요 (건너뛰려면 SKIP_DB_TESTS=1)" >&2
+		exit 1
+	fi
 fi
 
 echo "▶ 버전 $VERSION (wails.json)"

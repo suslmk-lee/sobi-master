@@ -21,8 +21,14 @@ import {
   parseAmount,
   Refs,
   selectableMethods,
-  today,
   won,
+  addYM,
+  thisMonth,
+  monthLabel,
+  shortDate,
+  daysUntil,
+  idOrUndef,
+  WEEKDAYS,
 } from "./lib";
 
 // ---------- 교통카드 (K-패스) ----------
@@ -31,20 +37,10 @@ import {
 // 출금일이 지나면 앱이 최근 확정한 달들로 어림한 '추정' 기록을 만들고, 실제 금액을 넣으면 추정 표시가 사라진다.
 // 출금 통장이 카드값 통장과 달라 자금 계획의 잔액·출금 일정에는 넣지 않는다.
 
-const pad2 = (n: number) => String(n).padStart(2, "0");
-const thisYM = () => today().slice(0, 7);
-function addYM(ym: string, n: number): string {
-  const [y, m] = ym.split("-").map(Number);
-  const t = y * 12 + (m - 1) + n;
-  return `${Math.floor(t / 12)}-${pad2((t % 12) + 1)}`;
-}
-const monthLabel = (ym: string) => `${Number(ym.slice(5, 7))}월`;
-const shortDate = (d: string) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : "");
 function dday(d: string): string {
-  const n = Math.round((new Date(d).getTime() - new Date(today()).getTime()) / 86400000);
+  const n = daysUntil(d);
   return n === 0 ? "오늘" : n > 0 ? `D-${n}` : `${-n}일 지남`;
 }
-const idOrUndef = (s: string) => (s ? Number(s) : undefined);
 // 환급 어림값을 믿을 만한지: K-패스 규칙을 넣었거나 실제 금액을 넣은 달이 있으면
 const refundKnown = (st: store.TransitStatus) => st.basis > 0 || st.sub.refundRateBp > 0 || st.sub.refundBase > 0;
 
@@ -55,7 +51,6 @@ const HOLIDAY_RULES: [string, string][] = [
 ];
 
 // ---------- 출퇴근 일정 · K-패스 환급 (교통카드 등록/수정 안) ----------
-const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
 
 type CommuteForm = {
   commuteFare: string;
@@ -388,7 +383,7 @@ function MonthModal({
   const refund = parseAmount(f.refund) || 0;
   const row = rowOf(f.ym);
   // 이번 달부터 거꾸로 12달
-  const months = Array.from({ length: 12 }, (_, i) => addYM(thisYM(), -i));
+  const months = Array.from({ length: 12 }, (_, i) => addYM(thisMonth(), -i));
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -452,7 +447,7 @@ type ModalState =
 function defaultMonth(st: store.TransitStatus): string {
   const pending = (st.months ?? []).filter((m) => m.estimated).map((m) => m.ym).sort();
   if (pending.length) return pending[0];
-  return st.nextYm === thisYM() ? addYM(thisYM(), -1) : thisYM();
+  return st.nextYm === thisMonth() ? addYM(thisMonth(), -1) : thisMonth();
 }
 
 export default function TransitSection({ refs, reloadRefs }: { refs: Refs; reloadRefs: () => Promise<void> }) {

@@ -291,18 +291,65 @@ func (s *Store) ListFxTrades() ([]FxTrade, error) {
 	return out, rows.Err()
 }
 
+// sortedFxTrades 는 거래를 쌓는 순서로 정렬한 사본(받은 슬라이스는 건드리지 않는다). 날짜·통화순이고, 같은 날은
+// 사기를 먼저 본다(그날 사서 그날 판 경우). 다만 금액 맞추기가 끼면 그날 그보다 먼저 기록한 거래 → 맞추기 →
+// 나중 기록 순으로 나눈다: 맞추기는 "그때까지의 실제 잔고"라 앞뒤가 바뀌면 원가·손익이 틀어진다.
+// 아직 저장 안 한 거래(ID 0)는 가장 나중에 기록한 것으로 본다.
+func sortedFxTrades(trades []FxTrade) []FxTrade {
+	out := append([]FxTrade(nil), trades...)
+	seq := func(t FxTrade) int64 {
+		if t.ID == 0 {
+			return math.MaxInt64
+		}
+		return t.ID
+	}
+	adjusts := map[string][]int64{} // 날짜+통화 → 그날 맞추기 기록 순번
+	for _, t := range out {
+		if t.Source == FxAdjust {
+			k := t.Date + t.Currency
+			adjusts[k] = append(adjusts[k], seq(t))
+		}
+	}
+	for _, ids := range adjusts {
+		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	}
+	segment := func(t FxTrade) int { // 그날 이보다 먼저 기록한 맞추기 수
+		ids := adjusts[t.Date+t.Currency]
+		return sort.Search(len(ids), func(i int) bool { return ids[i] >= seq(t) })
+	}
+	rank := func(t FxTrade) int {
+		switch {
+		case t.Source == FxAdjust:
+			return 2
+		case t.Side == "buy":
+			return 0
+		}
+		return 1
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.Date != b.Date {
+			return a.Date < b.Date
+		}
+		if a.Currency != b.Currency {
+			return a.Currency < b.Currency
+		}
+		if sa, sb := segment(a), segment(b); sa != sb {
+			return sa < sb
+		}
+		if ra, rb := rank(a), rank(b); ra != rb {
+			return ra < rb
+		}
+		return seq(a) < seq(b)
+	})
+	return out
+}
+
 // fxCheckHoldings 는 거래를 날짜순으로 쌓아 어느 시점에도 보유량보다 많이 팔지 않았는지 본다.
 func fxCheckHoldings(trades []FxTrade, cur string) error {
 	c, _ := FxCurrencyOf(cur)
-	sort.SliceStable(trades, func(i, j int) bool {
-		if trades[i].Date != trades[j].Date {
-			return trades[i].Date < trades[j].Date
-		}
-		// 같은 날은 사기를 먼저 본다(그날 사서 그날 판 경우)
-		return trades[i].Side == "buy" && trades[j].Side != "buy"
-	})
 	var held int64
-	for _, t := range trades {
+	for _, t := range sortedFxTrades(trades) {
 		if t.Currency != cur {
 			continue
 		}
@@ -341,6 +388,22 @@ func (s *Store) SaveFxTrade(t FxTrade) (FxTrade, error) {
 	if t.Amount < 0 || (t.Amount == 0 && t.Source != FxAdjust) {
 		return t, fmt.Errorf("외화 금액을 입력하세요")
 	}
+	t.Memo = strings.TrimSpace(t.Memo)
+	all, err := s.ListFxTrades()
+	if err != nil {
+		return t, err
+	}
+	var old *FxTrade
+	for i := range all {
+		if t.ID > 0 && all[i].ID == t.ID {
+			old = &all[i]
+		}
+	}
+	// 고칠 때 외화·원화가 그대로면 환율도 그대로 둔다 — 화면은 환율을 원화÷외화로 다시 보내므로,
+	// 메모만 고쳐도 반올림 차이로 환율이 바뀌고 추정 표시가 꺼지던 것을 막는다.
+	if old != nil && t.Rate <= 0 && t.Amount == old.Amount && t.KRW == old.KRW {
+		t.Rate = old.Rate
+	}
 	if t.Rate <= 0 && t.KRW > 0 && t.Amount > 0 {
 		t.Rate = float64(t.KRW) / fxMajor(c, t.Amount)
 	}
@@ -350,27 +413,16 @@ func (s *Store) SaveFxTrade(t FxTrade) (FxTrade, error) {
 	if t.KRW <= 0 {
 		t.KRW = fxKRW(c, t.Amount, t.Rate)
 	}
-	t.Memo = strings.TrimSpace(t.Memo)
-
-	all, err := s.ListFxTrades()
-	if err != nil {
-		return t, err
+	if old != nil {
+		// 고침: 자동 기록의 출처·계획은 그대로 두고, 외화나 원화가 바뀌면(실제 체결값으로 고침) 추정 표시를 끈다
+		t.Source, t.PlanID = old.Source, old.PlanID
+		t.Estimated = old.Estimated && t.Amount == old.Amount && t.KRW == old.KRW
 	}
 	var check []FxTrade
 	for _, x := range all {
-		if x.ID == t.ID {
-			// 고침: 자동 기록의 출처·계획은 그대로 두고, 값이 바뀌면 추정 표시를 끈다
-			if t.ID > 0 {
-				t.Source, t.PlanID = x.Source, x.PlanID
-				if x.Estimated && (x.Rate != t.Rate || x.Amount != t.Amount || x.KRW != t.KRW) {
-					t.Estimated = false
-				} else {
-					t.Estimated = x.Estimated
-				}
-			}
-			continue
+		if x.ID != t.ID || t.ID == 0 {
+			check = append(check, x)
 		}
-		check = append(check, x)
 	}
 	if err := fxCheckHoldings(append(check, t), t.Currency); err != nil {
 		return t, err
@@ -565,14 +617,20 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
 	if p.StartDate != old.StartDate && p.StartDate < todayStr {
 		p.StartDate = old.StartDate
 	}
-	// 한 번만 사는 목표 매수를 다시 켜면(조건을 바꿔) 새로 기다린다
-	if p.Kind == "target" && p.DoneAt != "" && p.Active && !old.Active {
-		p.DoneAt = ""
+	if p.Active && !old.Active {
+		// 다시 켜면 오늘부터 — 꺼 둔 동안의 날을 한꺼번에 사지 않는다(그 날들의 매수는 실제로 없었다)
+		if y := nowFunc().AddDate(0, 0, -1).Format(dateLayout); p.LastRun < y {
+			p.LastRun = y
+		}
+		// 한 번만 사는 목표 매수를 다시 켜면(조건을 바꿔) 새로 기다린다
+		if p.Kind == "target" {
+			p.DoneAt = ""
+		}
 	}
 	_, err = s.exec(`UPDATE fx_plans SET kind=?, currency=?, unit=?, amount=?, target_rate=?, repeating=?, weekdays_only=?,
-	start_date=?, end_date=?, active=?, done_at=?, memo=? WHERE id=?`,
+	start_date=?, end_date=?, active=?, last_run=GREATEST(last_run, ?), done_at=?, memo=? WHERE id=?`,
 		p.Kind, p.Currency, p.Unit, p.Amount, p.TargetRate, boolToInt(p.Repeating), boolToInt(p.WeekdaysOnly),
-		p.StartDate, p.EndDate, boolToInt(p.Active), p.DoneAt, p.Memo, p.ID)
+		p.StartDate, p.EndDate, boolToInt(p.Active), p.LastRun, p.DoneAt, p.Memo, p.ID)
 	return p, err
 }
 
@@ -737,18 +795,8 @@ type FxPosition struct {
 
 // buildFxPositions 는 거래를 날짜순으로 쌓아 통화별 보유 현황을 낸다(평균 매입가 방식).
 func buildFxPositions(trades []FxTrade, rates fxRateBook) map[string]*FxPosition {
-	sorted := append([]FxTrade(nil), trades...)
-	sort.SliceStable(sorted, func(i, j int) bool {
-		if sorted[i].Date != sorted[j].Date {
-			return sorted[i].Date < sorted[j].Date
-		}
-		if sorted[i].Side != sorted[j].Side {
-			return sorted[i].Side == "buy"
-		}
-		return sorted[i].ID < sorted[j].ID
-	})
 	out := map[string]*FxPosition{}
-	for _, t := range sorted {
+	for _, t := range sortedFxTrades(trades) {
 		p := out[t.Currency]
 		if p == nil {
 			p = &FxPosition{Currency: t.Currency}

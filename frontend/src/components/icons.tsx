@@ -211,18 +211,3 @@ export function duoFor(icon: LucideIcon): DuoIcon {
   const Fallback = icon;
   return ({ className }) => <Fallback className={className} strokeWidth={1.6} />;
 }
-
-// 시안 · 점검용 목록 (짝이 있는 lucide 아이콘 수)
-export const DUO_COUNT = DUO.size;
-export const ALL_DUO: [string, DuoIcon][] = [
-  ['대시보드', IconDashboard], ['지갑', IconWallet], ['영수증', IconReceipt], ['카드', IconCard], ['정기결제', IconRepeat],
-  ['동전', IconCoins], ['외화', IconGlobe], ['통계', IconBars], ['달력', IconCalendar], ['달력·시계', IconCalendarClock],
-  ['쉬는 날', IconCalendarOff], ['기간', IconCalendarRange], ['시계', IconClock], ['기록', IconHistory],
-  ['오름', IconTrendUp], ['내림', IconTrendDown], ['활동', IconActivity], ['비중', IconPie], ['비교', IconCompare],
-  ['히트맵', IconGrid], ['층', IconLayers], ['게이지', IconGauge], ['목표', IconTarget], ['깃발', IconFlag],
-  ['들어온 돈', IconArrowIn], ['주고받기', IconTransfer], ['저금통', IconPiggy], ['티켓', IconTicket],
-  ['더하기', IconPlus], ['빼기', IconMinus], ['사람들', IconTeam], ['한 사람', IconMe], ['설정', IconGear],
-  ['조절', IconSliders], ['팔레트', IconPalette], ['배치', IconTemplate], ['글꼴', IconType], ['대비', IconContrast],
-  ['밝기', IconSun], ['포인터', IconPointer], ['입체', IconBox], ['고치기', IconPencil], ['찾기', IconScan],
-  ['새로고침', IconRefresh], ['반짝', IconSpark], ['교통카드', IconTrain],
-];

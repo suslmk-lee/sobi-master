@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
 import { CalendarPlus, Pencil, TrainFront, Trash2 } from "lucide-react";
 import { store } from "../wailsjs/go/models";
-import { won } from "./lib";
+import {
+  won,
+  WEEKDAYS,
+} from "./lib";
 import { holidaysOf } from "./components/ui/DateInput";
 
 // 거래내역의 '달력' 보기. 지금 조회한 달의 거래(필터 그대로)를 날짜별로 모아 칸마다 수입·지출 합계를 보이고,
 // 날짜를 누르면 옆 패널(DayPanel)에 그날 거래가 나온다. 거기서 바로 고치거나 지우거나 그날로 새로 등록한다.
 // 할부도 지출 통계와 같이 산 날 전액으로 보인다.
 
-const WD = ["일", "월", "화", "수", "목", "금", "토"];
 
 type DayTotal = { income: number; expense: number; transfer: number; count: number };
 
@@ -35,7 +37,7 @@ function short(n: number): string {
 
 export function dayLabel(date: string): string {
   const [y, m, d] = date.split("-").map(Number);
-  return `${m}월 ${d}일 (${WD[new Date(y, m - 1, d).getDay()]})`;
+  return `${m}월 ${d}일 (${WEEKDAYS[new Date(y, m - 1, d).getDay()]})`;
 }
 
 // 교통카드 출퇴근: 날짜 → 출근함(true) / 일정과 달리 안 나감(false). 일정상 쉬는 날은 없음.
@@ -115,7 +117,7 @@ export function TxCalendar({
         ))}
       </div>
       <div className="mb-1 grid grid-cols-7 gap-1">
-        {WD.map((w, i) => (
+        {WEEKDAYS.map((w, i) => (
           <span
             key={w}
             className={`label-mono py-1 text-center ${i === 0 ? "!text-rose-400" : i === 6 ? "!text-sky-400" : ""}`}

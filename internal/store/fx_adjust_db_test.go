@@ -76,3 +76,46 @@ func TestAdjustFxHoldingDB(t *testing.T) {
 		t.Error("환율 없이 기록됨")
 	}
 }
+
+// 같은 날 금액 맞추기와 사고팔기가 섞여도 기록한 순서대로 쌓는다. 통화를 바꿔 고칠 때 원래 통화의 보유량 검사도 한다.
+func TestFxSameDayOrderAndCurrencyChange(t *testing.T) {
+	st := openTestStore(t)
+	if err := st.SaveFxRates("2026-11-10", map[string]float64{"USD": 1400, "JPY": 9}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	usd := func() FxPosition {
+		t.Helper()
+		ov, _ := st.GetFxOverview()
+		for _, p := range ov.Positions {
+			if p.Currency == "USD" {
+				return p
+			}
+		}
+		return FxPosition{}
+	}
+	// A: $100 @1300 사고 $50 을 67,500원에 판 뒤 $80 @1400 으로 맞춤 → 판 손익 +2,500, 원가 112,000
+	st.SaveFxTrade(FxTrade{Date: "2026-11-10", Currency: "USD", Side: "buy", Amount: 10000, Rate: 1300})
+	st.SaveFxTrade(FxTrade{Date: "2026-11-10", Currency: "USD", Side: "sell", Amount: 5000, KRW: 67500})
+	if _, err := st.AdjustFxHolding("USD", "2026-11-10", 8000, 1400, ""); err != nil {
+		t.Fatal(err)
+	}
+	if p := usd(); p.Realized != 2500 || p.Amount != 8000 || p.Cost != 112000 {
+		t.Errorf("A: 손익 %d 보유 %d 원가 %d", p.Realized, p.Amount, p.Cost)
+	}
+	// B: 맞춘 뒤 같은 날 $100 @1400 을 더 사면 원가에 그대로 더해진다 → 112,000 + 140,000
+	st.SaveFxTrade(FxTrade{Date: "2026-11-10", Currency: "USD", Side: "buy", Amount: 10000, Rate: 1400})
+	if p := usd(); p.Amount != 18000 || p.Cost != 252000 {
+		t.Errorf("B: 보유 %d 원가 %d", p.Amount, p.Cost)
+	}
+
+	// 통화 바꾸기: $100(11-01) · $10(11-02) 사고 $100(11-20) 판 상태에서 11-01 매수를 JPY 로 바꾸면 USD 가 모자란다
+	st.db.Exec(`TRUNCATE fx_trades RESTART IDENTITY CASCADE`)
+	first, _ := st.SaveFxTrade(FxTrade{Date: "2026-11-01", Currency: "USD", Side: "buy", Amount: 10000, Rate: 1300})
+	st.SaveFxTrade(FxTrade{Date: "2026-11-02", Currency: "USD", Side: "buy", Amount: 1000, Rate: 1300})
+	st.SaveFxTrade(FxTrade{Date: "2026-11-20", Currency: "USD", Side: "sell", Amount: 10000, Rate: 1350})
+	st.SaveFxTrade(FxTrade{Date: "2026-11-03", Currency: "JPY", Side: "buy", Amount: 1000, Rate: 9})
+	first.Currency, first.Rate, first.KRW = "JPY", 9, 0
+	if _, err := st.SaveFxTrade(first); err == nil {
+		t.Error("USD 보유량보다 많이 판 상태가 되는데 저장됨")
+	}
+}

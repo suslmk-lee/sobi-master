@@ -45,6 +45,7 @@ import {
 import { useConfirm } from "../ConfirmModal";
 import HolidaySection from "../HolidaySection";
 import MonthPicker from "../MonthPicker";
+import { useLatest } from "../screenCache";
 
 // 지출 성격 배지 색 (필수 · 선택 · 낭비)
 const CLASS_BADGE: Record<string, string> = {
@@ -118,8 +119,11 @@ function BudgetSection({ refs }: { refs: Refs }) {
 
   const effectiveYm = scope === "default" ? "*" : ym;
 
+  const begin = useLatest();
   const load = useCallback(async () => {
+    const latest = begin();
     const list = await ListBudgets(effectiveYm);
+    if (!latest()) return; // 기본/월을 빨리 바꿀 때 이전 응답으로 덮지 않게
     const m: Record<number, number> = {};
     const f: Record<number, string> = {};
     for (const b of list) {
@@ -128,19 +132,27 @@ function BudgetSection({ refs }: { refs: Refs }) {
     }
     setSaved(m);
     setVals(f);
-  }, [effectiveYm]);
+  }, [effectiveYm, begin]);
   useEffect(() => {
     load();
   }, [load]);
 
+  // 저장·삭제는 그 줄만 바꾼다 — 목록을 다시 읽으면 다른 줄에 적어 두고 아직 저장 안 한 금액이 지워진다
   const save = async (catId: number) => {
-    await SetBudget(catId, effectiveYm, parseAmount(vals[catId] || ""));
-    load();
+    const amount = parseAmount(vals[catId] || "");
+    if (amount <= 0) return clear(catId); // 0원 저장은 서버에서도 지우기다
+    await SetBudget(catId, effectiveYm, amount);
+    setSaved((p) => ({ ...p, [catId]: amount }));
+    setVals((p) => ({ ...p, [catId]: formatAmount(String(amount)) }));
   };
   const clear = async (catId: number) => {
     await DeleteBudget(catId, effectiveYm);
     setVals((p) => ({ ...p, [catId]: "" }));
-    load();
+    setSaved((p) => {
+      const n = { ...p };
+      delete n[catId];
+      return n;
+    });
   };
   const total = Object.values(saved).reduce((a, b) => a + b, 0);
 
@@ -248,6 +260,7 @@ function RuleSection({ refs }: { refs: Refs }) {
     const min = parseAmount(f.amountMin);
     const max = parseAmount(f.amountMax);
     if (!f.merchant.trim()) return setErr("가맹점명을 입력하세요.");
+    if (max <= 0) return setErr("최대 금액을 입력하세요."); // 0~0 규칙은 어떤 거래와도 맞지 않는다
     if (max < min) return setErr("최대 금액이 최소보다 작습니다.");
     const memberName = nameOf(refs.members, Number(f.memberId));
     const categoryName = nameOf(refs.categories, Number(f.categoryId));

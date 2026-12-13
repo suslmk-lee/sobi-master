@@ -1,11 +1,11 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Info, Repeat, X } from "lucide-react";
 import { DraftSubscriptionFromTx, LinkSubscriptionTx, SaveSubscription } from "../wailsjs/go/main/App";
 import { store } from "../wailsjs/go/models";
 import { formatAmount, parseAmount, won } from "./lib";
 import Portal from "./components/ui/Portal";
 import ScheduleFields, { SCHEDULE_DEFAULTS, scheduleFromSub } from "./ScheduleFields";
-import { describeSchedule, holidayHint } from "./subSchedule";
+import { describeSchedule } from "./subSchedule";
 import IconTile from "./components/ui/IconTile";
 import { MonthInput } from "./components/ui/DateInput";
 
@@ -60,6 +60,8 @@ export default function SubscribeModal({
       .catch((e) => setErr(String(e)));
   }, [txId]);
 
+  // 저장은 됐는데 연결이 실패해 다시 누르면 같은 정기결제를 고친다(새로 하나 더 만들지 않게)
+  const savedId = useRef(0);
   const save = async (e: FormEvent) => {
     e.preventDefault();
     if (!draft) return;
@@ -78,7 +80,7 @@ export default function SubscribeModal({
       const saved = await SaveSubscription(
         new store.Subscription({
           ...draft,
-          id: 0,
+          id: savedId.current,
           name: f.name.trim(),
           merchant: f.merchant.trim(),
           amount,
@@ -93,6 +95,7 @@ export default function SubscribeModal({
           autoPost: f.autoPost,
         })
       );
+      savedId.current = saved.id;
       // 원본 거래를 이 정기결제의 그 달 결제로 묶는다 — 거래내역의 그 행에 정기 표시가 붙고,
       // 같은 가맹점의 다른 정기결제가 이 거래를 가져가지 않게 된다.
       await LinkSubscriptionTx(saved.id, txId);

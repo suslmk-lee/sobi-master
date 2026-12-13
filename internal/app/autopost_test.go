@@ -414,3 +414,22 @@ func TestLinkOriginTx(t *testing.T) {
 		t.Errorf("시작 전 달에 거래가 생김: %+v", r)
 	}
 }
+
+// 시작 달이 5년 넘게 지난 정기결제가 있어도 이번 달까지 자동 등록된다(따라잡는 한도가 전체에 걸려 멈추던 문제).
+func TestAutoPostOldSinceStillReachesNow(t *testing.T) {
+	a := newAutoPostApp(t)
+	autoSub(t, a, store.Subscription{Name: "오래된 구독", Merchant: "오래된", Amount: 1000, Cycle: "monthly", BillingDay: 5}, "2020-01")
+	r, err := a.postDue(ymd("2026-10-28"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, it := range r.Items {
+		if it.YM == "2026-10" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("이번 달(2026-10)이 등록되지 않음: %d건", len(r.Items))
+	}
+}

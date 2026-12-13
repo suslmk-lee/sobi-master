@@ -13,7 +13,16 @@ import { CalendarClock, Check, Pencil, Plus, Trash2, Undo2, X } from "lucide-rea
 import IconTile from "./components/ui/IconTile";
 import Modal, { Field } from "./components/ui/Modal";
 import { useConfirm } from "./ConfirmModal";
-import { categoryOptions, formatAmount, parseAmount, Refs, today, won } from "./lib";
+import {
+  categoryOptions,
+  formatAmount,
+  parseAmount,
+  Refs,
+  today,
+  won,
+  shortDate,
+  daysUntil,
+} from "./lib";
 import DateInput from "./components/ui/DateInput";
 
 // ---------- 예정 지출 ----------
@@ -21,9 +30,8 @@ import DateInput from "./components/ui/DateInput";
 // 생활비 통장에서 낼 돈은 자금 계획 출금 일정에, 바구니에서 낼 돈은 바구니 카드에 '예정'으로 들어간다.
 // 날짜가 지나도 실제 거래와 연결(냈어요)하거나 '안 냄'으로 끝낼 때까지 계획에 남는다(store/planned.go).
 
-const shortDate = (d: string) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : "");
 function dday(d: string): { text: string; past: boolean } {
-  const n = Math.round((new Date(d).getTime() - new Date(today()).getTime()) / 86400000);
+  const n = daysUntil(d);
   return { text: n === 0 ? "오늘" : n > 0 ? `D-${n}` : `${-n}일 지남`, past: n < 0 };
 }
 function addDays(d: string, n: number): string {

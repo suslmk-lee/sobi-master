@@ -13,7 +13,10 @@ import {
   YAxis,
 } from "recharts";
 import { store } from "../wailsjs/go/models";
-import { won } from "./lib";
+import {
+  won,
+  WEEKDAYS,
+} from "./lib";
 import { ChartTip, compact, cv, LegendDot, niceMax, useAxisTick } from "./charts";
 import { useThemeColors } from "./appearance/AppearanceContext";
 
@@ -28,7 +31,6 @@ import { useThemeColors } from "./appearance/AppearanceContext";
 //   - 오늘 지점에서 두 선의 간격을 선분으로 잇고 차액을 붙인다.
 //   - 주말은 옅은 띠.
 
-const WD = ["일", "월", "화", "수", "목", "금", "토"];
 
 function daysIn(ym: string) {
   const [y, m] = ym.split("-").map(Number);
@@ -167,7 +169,7 @@ export default function CompareChart({ data }: { data: store.CumCompare }) {
                 const curDay = d <= cd ? (data.current[d - 1] ?? 0) - (d > 1 ? data.current[d - 2] ?? 0 : 0) : null;
                 const prev = d <= prevDays ? data.previous[d - 1] ?? 0 : null;
                 const proj = d > cd && inProgress && d <= curDays ? Math.round(curAt + perDay * (d - cd)) : null;
-                const wd = d <= curDays ? WD[new Date(cy, cm - 1, d).getDay()] : "";
+                const wd = d <= curDays ? WEEKDAYS[new Date(cy, cm - 1, d).getDay()] : "";
                 const tipRows = [];
                 if (cur !== null) tipRows.push({ color: tc.accent, value: won(cur), name: "이번 달 누적" });
                 if (curDay !== null && curDay > 0) tipRows.push({ value: won(curDay), name: "그날 지출", sub: true });

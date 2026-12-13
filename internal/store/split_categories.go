@@ -11,10 +11,16 @@ import (
 //   - "회비/경조사" + 주 "회비" 없음  → 그대로 둔다 ("또는" 의미의 이름 보호)
 //
 // 거래·규칙·예산은 category_id 를 그대로 참조하므로 연결이 끊기지 않는다.
-// 이름에서 슬래시가 사라지므로 다시 실행해도 중복 분리되지 않는다(멱등).
+// DB 마다 한 번만 한다(splitSlashKey). 예전 이름을 옮기는 정리라, 매번 돌면 사용자가 나중에 주 "문화" 를
+// 만들었을 때 기본 카테고리 "문화/여가" 가 말없이 그 아래로 옮겨진다. 부가 있는 주 카테고리는 옮기지 않는다
+// (옮기면 주 > 부 > 부의 3단 계층이 생긴다).
 func (s *Store) splitSlashCategories() error {
-	// 분리 대상 후보: 슬래시가 있고 아직 주인 카테고리
-	rows, err := s.query(`SELECT id, name, kind FROM categories WHERE parent_id IS NULL AND name LIKE '%/%'`)
+	if done, err := s.Setting(splitSlashKey); err != nil || done != "" {
+		return err
+	}
+	// 분리 대상 후보: 슬래시가 있고 아직 주이며 부가 없는 카테고리
+	rows, err := s.query(`SELECT id, name, kind FROM categories c WHERE c.parent_id IS NULL AND c.name LIKE '%/%'
+  AND NOT EXISTS (SELECT 1 FROM categories ch WHERE ch.parent_id = c.id)`)
 	if err != nil {
 		return err
 	}
@@ -37,7 +43,7 @@ func (s *Store) splitSlashCategories() error {
 		return err
 	}
 	if len(cands) == 0 {
-		return nil
+		return s.SetSetting(splitSlashKey, "1")
 	}
 
 	for _, c := range cands {
@@ -69,5 +75,8 @@ WHERE name=? AND parent_id IS NULL AND kind=? AND id <> ?`, head, c.kind, c.id).
 		}
 		log.Printf("카테고리 계층 정리: %q → %q > %q", c.name, head, tail)
 	}
-	return nil
+	return s.SetSetting(splitSlashKey, "1")
 }
+
+// splitSlashKey 는 슬래시 이름 정리를 마친 DB 표시(app_settings).
+const splitSlashKey = "migrate.split_slash"
