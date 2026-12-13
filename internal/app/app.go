@@ -505,10 +505,13 @@ func (a *App) AddTransaction(t store.Transaction) (int64, error) {
 	}
 	t.Source = "manual"
 
-	rule, err := a.cl.Match(t.Merchant, t.Amount)
-	if err != nil {
-		logIf("AddTransaction(분류)", err)
-		return 0, err
+	var rule *store.Rule
+	if classifier.ForSpending(t.Direction) {
+		var err error
+		if rule, err = a.cl.Match(t.Merchant, t.Amount); err != nil {
+			logIf("AddTransaction(분류)", err)
+			return 0, err
+		}
 	}
 	matched := rule != nil
 	if matched {
@@ -785,6 +788,9 @@ func (a *App) ApplyRulesToUnclassified(month string) (int, error) {
 	}
 	applied := 0
 	for _, t := range txs {
+		if !classifier.ForSpending(t.Direction) {
+			continue
+		}
 		rule := matcher.Match(t.Merchant, t.Amount)
 		if rule == nil {
 			continue
@@ -1183,6 +1189,9 @@ func (a *App) SaveRule(r store.Rule) error {
 	}
 	if r.AmountMin < 0 || r.AmountMax < r.AmountMin {
 		return fmt.Errorf("금액 구간이 올바르지 않습니다")
+	}
+	if r.AmountMax <= 0 { // 0~0 원 규칙은 어떤 거래와도 맞지 않는다
+		return fmt.Errorf("최대 금액을 입력하세요")
 	}
 	if r.MemberID == nil && r.CategoryID == nil {
 		return fmt.Errorf("귀속자나 카테고리 중 하나는 지정해야 합니다")

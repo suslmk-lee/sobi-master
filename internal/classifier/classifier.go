@@ -140,7 +140,7 @@ func (c *Classifier) NewLearnSession() (*LearnSession, error) {
 // 같은 가맹점에 겹치는 금액 구간 규칙이 있으면 그 규칙을 새 분류로 덮어쓰고,
 // 없으면 금액 ±Tolerance 구간의 새 규칙을 만든다.
 func (s *LearnSession) Learn(t store.Transaction) error {
-	if t.MemberID == nil && t.CategoryID == nil {
+	if t.MemberID == nil && t.CategoryID == nil || !ForSpending(t.Direction) {
 		return nil
 	}
 	nm := normalize(t.Merchant)
@@ -184,6 +184,10 @@ func (s *LearnSession) Learn(t store.Transaction) error {
 	s.rules = append(s.rules, nr)
 	return nil
 }
+
+// ForSpending 은 규칙을 쓰고 배우는 거래인지: 규칙은 지출(빈 값은 지출로 봄)에만 쓴다. 규칙에는 수입·지출
+// 구분이 없어, 같은 가게의 환불(수입)을 분류하면 그 가게 지출 규칙이 수입 카테고리로 덮어써지기 때문이다.
+func ForSpending(direction string) bool { return direction == "" || direction == "expense" }
 
 // Learn 은 규칙을 읽어 한 건을 학습한다(단건 호출용).
 // 여러 건을 학습할 때는 NewLearnSession 으로 세션을 열어 재사용한다.
