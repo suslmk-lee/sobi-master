@@ -6,6 +6,10 @@ import "./date-input.css";
 import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
 import { GetHolidays } from "../../../wailsjs/go/main/App";
 import Portal from "./Portal";
+import {
+  WEEKDAYS,
+  pad2,
+} from "../../lib";
 
 // 날짜·월 입력.
 //
@@ -16,9 +20,7 @@ import Portal from "./Portal";
 // 값 형식은 기존 입력과 같다: 날짜 "YYYY-MM-DD", 월 "YYYY-MM", 비어 있으면 "".
 // 달력은 body 에 붙여(Portal) 팝업의 스크롤 영역에 잘리지 않게 하고, 칸 아래(자리가 없으면 위)에 띄운다.
 
-const pad2 = (n: number) => String(n).padStart(2, "0");
 const ymd = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-const WEEKDAY = ["일", "월", "화", "수", "목", "금", "토"];
 
 function parseDate(s: string | undefined): Date | undefined {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s ?? "");
@@ -258,7 +260,7 @@ export default function DateInput({
 
   const now = new Date();
   const todayOff = (minD && ymd(now) < ymd(minD)) || (maxD && ymd(now) > ymd(maxD));
-  const text = selected ? `${value} (${WEEKDAY[selected.getDay()]})` : "";
+  const text = selected ? `${value} (${WEEKDAYS[selected.getDay()]})` : "";
 
   const holidayDates = useMemo(() => Object.keys(holidays).map((s) => parseDate(s)!).filter(Boolean), [holidays]);
   const monthKey = `${month.getFullYear()}-${pad2(month.getMonth() + 1)}-`;

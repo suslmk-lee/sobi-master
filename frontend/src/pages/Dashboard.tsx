@@ -14,8 +14,11 @@ import {
   Wallet,
   type LucideIcon,
 } from "lucide-react";
-import { won } from "../lib";
-import { cached, refresh } from "../screenCache";
+import {
+  won,
+  daysUntil,
+} from "../lib";
+import { cached, refresh, useLatest } from "../screenCache";
 import IconTile from "../components/ui/IconTile";
 import CountUp from "../components/CountUp";
 import MonthPicker from "../MonthPicker";
@@ -42,16 +45,10 @@ function Delta({ cur, prev, goodWhenDown }: { cur: number; prev: number; goodWhe
   );
 }
 
-// 오늘부터 date(YYYY-MM-DD)까지 남은 일수
-function dday(date: string, today: string) {
-  const a = new Date(today + "T00:00:00").getTime();
-  const b = new Date(date + "T00:00:00").getTime();
-  return Math.round((b - a) / 86400000);
-}
 
 // 다음 카드 결제 요약 — 누르면 자금 계획 탭으로
 function NextDueCard({ plan, onClick }: { plan: store.CashPlan; onClick?: () => void }) {
-  const d = dday(plan.nextDue, plan.today);
+  const d = daysUntil(plan.nextDue, plan.today);
   const hasBalance = !!plan.balance;
   const after = plan.afterNextDue;
   return (
@@ -122,9 +119,13 @@ export default function Dashboard({
   // 지난번 받은 내용이 있으면 먼저 보여 주고 뒤에서 새로 받는다(자금 계획 화면과 같은 기억을 쓴다)
   const [plan, setPlan] = useState<store.CashPlan | null>(() => cached<store.CashPlan>("cashplan") ?? null);
   useEffect(() => {
+    let live = true; // 늦게 온 이전 조건의 응답이 덮어쓰지 않게
     refresh("cashplan", GetCashPlan)
-      .then(setPlan)
-      .catch(() => setPlan(null));
+      .then((v) => live && setPlan(v))
+      .catch(() => live && setPlan(null));
+    return () => {
+      live = false;
+    };
   }, []);
   const [sum, setSum] = useState<store.MonthlySummary | null>(null);
   const [prev, setPrev] = useState<store.MonthlySummary | null>(null);
@@ -144,8 +145,10 @@ export default function Dashboard({
   const [health, setHealth] = useState<store.SpendingHealth | null>(null);
 
   const [err, setErr] = useState("");
+  const begin = useLatest();
 
   const load = useCallback(async () => {
+    const latest = begin();
     const [y, m] = month.split("-").map(Number);
     const apply = (dash: app.DashboardData) => {
       setSum(dash.summary);
@@ -166,12 +169,14 @@ export default function Dashboard({
     const hit = cached<app.DashboardData>(key);
     if (hit) apply(hit);
     try {
-      apply(await refresh(key, () => GetDashboard(y, m)));
+      const d = await refresh(key, () => GetDashboard(y, m));
+      if (!latest()) return;
+      apply(d);
       setErr("");
     } catch (e: any) {
-      setErr(String(e));
+      if (latest()) setErr(String(e));
     }
-  }, [month]);
+  }, [month, begin]);
 
   useEffect(() => {
     load();
@@ -196,9 +201,13 @@ export default function Dashboard({
     const key = `cmp:${month}:${cmpLevel}`;
     const hit = cached<store.CategoryCompare>(key);
     if (hit) setCmp(hit);
+    let live = true; // 늦게 온 이전 조건의 응답이 덮어쓰지 않게
     refresh(key, () => GetCategoryCompare(y, m, cmpLevel))
-      .then(setCmp)
-      .catch(() => setCmp(null));
+      .then((v) => live && setCmp(v))
+      .catch(() => live && setCmp(null));
+    return () => {
+      live = false;
+    };
   }, [month, cmpLevel]);
 
   if (err)

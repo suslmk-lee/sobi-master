@@ -286,17 +286,6 @@ body {
     background: var(--tab-active-bg);
     box-shadow: var(--tab-active-shadow);
   }
-  /* 스크롤 스택 카드 (components/ui/CardStack.tsx) */
-  .card-stack-item {
-    position: sticky;
-  }
-  .card-stack-card {
-    border-radius: var(--card-radius);
-    background: rgb(var(--c-ink-950)); /* 반투명 카드 뒤로 아래 카드가 비치지 않게 */
-    transform-origin: 50% 0;
-    will-change: transform;
-  }
-
   /* 선택된 탭: 테두리를 따라 빛줄기가 도는 보더 빔 */
   .tab-card-active::before {
     content: '';

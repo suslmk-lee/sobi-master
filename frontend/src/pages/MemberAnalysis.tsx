@@ -18,7 +18,13 @@ import {
   GetMemberTx,
 } from "../../wailsjs/go/main/App";
 import { store } from "../../wailsjs/go/models";
-import { categoryOptions, Refs, won } from "../lib";
+import {
+  categoryOptions,
+  Refs,
+  won,
+  WEEKDAYS,
+  monthLabel,
+} from "../lib";
 import Bars from "../Bars";
 import EditModal from "../EditModal";
 import TxDrillModal from "../TxDrillModal";
@@ -27,6 +33,7 @@ import { autoColor } from "../PmChip";
 import { Sk } from "../Skeleton";
 import { useThemeColors } from "../appearance/AppearanceContext";
 import { PctDelta, SectionHead, Seg } from "../components/ui/StatsUi";
+import { useLatest } from "../screenCache";
 
 // 구성원 분석: 한 사람(귀속자)의 소비를 요약·추이·습관으로 본다.
 // 총액은 보험·병원비 같은 한 번의 큰 지출에 크게 흔들리므로, 늘었는지 줄었는지는
@@ -46,10 +53,8 @@ const MATRIX_BY: { key: MatrixBy; label: string }[] = [
   { key: "payment", label: "결제수단" },
 ];
 const KIND_LABEL: Record<string, string> = { living: "생활 소비", fixed: "고정비", big: "큰 지출" };
-const DOW = ["일", "월", "화", "수", "목", "금", "토"];
 const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0]; // 월~일
 
-const monthLabel = (ym: string) => `${Number(ym.slice(5))}월`;
 // 건당 금액 축: 만 단위로 줄이면 1만·1만처럼 겹치므로 천 단위로
 const perVisit = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(v % 1000 ? 1 : 0)}천` : String(v));
 
@@ -124,28 +129,37 @@ export default function MemberAnalysis({ refs, month }: { refs: Refs; month: str
       setHabit(null);
       return;
     }
+    let live = true; // 늦게 온 이전 조건의 응답이 덮어쓰지 않게
     GetMemberHabit(y, m, memberId, habitId, period, placeSpan)
-      .then(setHabit)
-      .catch(() => setHabit(null));
+      .then((v) => live && setHabit(v))
+      .catch(() => live && setHabit(null));
+    return () => {
+      live = false;
+    };
   }, [y, m, memberId, habitId, period, placeSpan, bump]);
 
   useEffect(() => {
     if (memberId === 0) return;
+    let live = true; // 늦게 온 이전 조건의 응답이 덮어쓰지 않게
     GetMemberMonthly(y, m, matrixMonths, memberId, matrixBy)
-      .then(setMatrix)
-      .catch(() => setMatrix(null));
+      .then((v) => live && setMatrix(v))
+      .catch(() => live && setMatrix(null));
+    return () => {
+      live = false;
+    };
   }, [y, m, memberId, matrixBy, matrixMonths, bump]);
 
+  const beginDrill = useLatest();
   const loadDrill = useCallback(async () => {
+    const latest = beginDrill();
     if (!drill) return;
     try {
-      setDrillTx(
-        (await GetMemberTx(memberId, drill.from, drill.to, drill.by, drill.key, drill.categoryId ?? 0)) ?? []
-      );
+      const list = (await GetMemberTx(memberId, drill.from, drill.to, drill.by, drill.key, drill.categoryId ?? 0)) ?? [];
+      if (latest()) setDrillTx(list);
     } catch {
-      setDrillTx([]);
+      if (latest()) setDrillTx([]);
     }
-  }, [drill, memberId]);
+  }, [drill, memberId, beginDrill]);
   useEffect(() => {
     setDrillTx([]);
     loadDrill();
@@ -846,7 +860,7 @@ function HabitView({
   const maxDay = Math.max(1, ...habit.weekday);
   // 평일 중 한 번도 없는 요일 (기록이 충분할 때만 말한다)
   const missing =
-    totalVisits >= 10 ? [1, 2, 3, 4, 5].filter((d) => habit.weekday[d] === 0).map((d) => DOW[d]) : [];
+    totalVisits >= 10 ? [1, 2, 3, 4, 5].filter((d) => habit.weekday[d] === 0).map((d) => WEEKDAYS[d]) : [];
 
   return (
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1.2fr)_minmax(0,0.8fr)]">
@@ -991,7 +1005,7 @@ function HabitView({
         <div className="mt-3 flex h-[140px] items-end gap-2">
           {WEEK_ORDER.map((d) => {
             const n = habit.weekday[d];
-            const zeroWeekday = n === 0 && missing.includes(DOW[d]);
+            const zeroWeekday = n === 0 && missing.includes(WEEKDAYS[d]);
             return (
               <div key={d} className="flex h-full flex-1 flex-col items-center gap-1">
                 <span className={`num text-[11px] ${zeroWeekday ? "text-rose-300" : "text-zinc-300"}`}>{n}</span>
@@ -1004,7 +1018,7 @@ function HabitView({
                     }}
                   />
                 </div>
-                <span className={`text-[11px] ${zeroWeekday ? "text-rose-300" : "text-zinc-400"}`}>{DOW[d]}</span>
+                <span className={`text-[11px] ${zeroWeekday ? "text-rose-300" : "text-zinc-400"}`}>{WEEKDAYS[d]}</span>
               </div>
             );
           })}

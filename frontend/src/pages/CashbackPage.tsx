@@ -8,6 +8,7 @@ import { won } from "../lib";
 import MonthPicker from "../MonthPicker";
 import { autoColor } from "../PmChip";
 import { Sk } from "../Skeleton";
+import { useLatest } from "../screenCache";
 
 // 캐시백 화면.
 //
@@ -32,15 +33,19 @@ export default function CashbackPage({
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
 
+  const begin = useLatest();
   const load = useCallback(async () => {
+    const latest = begin();
     try {
       const [y, m] = month.split("-").map(Number);
-      setRep(await GetCashback(y, m));
+      const r = await GetCashback(y, m);
+      if (!latest()) return;
+      setRep(r);
       setErr("");
     } catch (e: any) {
-      setErr(String(e));
+      if (latest()) setErr(String(e));
     }
-  }, [month]);
+  }, [month, begin]);
 
   useEffect(() => {
     load();

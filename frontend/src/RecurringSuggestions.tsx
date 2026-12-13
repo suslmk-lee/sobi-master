@@ -2,17 +2,19 @@ import { useCallback, useEffect, useState } from "react";
 import { Plus, ScanSearch } from "lucide-react";
 import { DismissRecurringCandidate, ListRecurringCandidates } from "../wailsjs/go/main/App";
 import { store } from "../wailsjs/go/models";
-import { won } from "./lib";
+import {
+  won,
+  WEEKDAYS,
+} from "./lib";
 import IconTile from "./components/ui/IconTile";
 
 // 기록에서 찾은 정기 출금 후보 (정기결제 화면 위쪽).
 // 매달 같은 날(휴일이면 앞뒤 영업일) 비슷한 금액으로 빠진 출금 중 아직 정기결제로 등록되지 않은 것.
 // [등록]은 아래 등록 폼을 이 값으로 채우고, [무시]는 다시 제안하지 않는다.
 
-const WD = ["일", "월", "화", "수", "목", "금", "토"];
 const md = (d: string) => {
   const t = new Date(d + "T00:00:00");
-  return `${t.getMonth() + 1}/${t.getDate()}(${WD[t.getDay()]})`;
+  return `${t.getMonth() + 1}/${t.getDate()}(${WEEKDAYS[t.getDay()]})`;
 };
 export const HOLIDAY_TEXT: Record<string, string> = {
   next: "휴일이면 다음 영업일",

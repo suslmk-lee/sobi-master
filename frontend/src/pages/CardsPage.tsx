@@ -16,13 +16,23 @@ import IconTile from "../components/ui/IconTile";
 import Portal from "../components/ui/Portal";
 import { store } from "../../wailsjs/go/models";
 import RingGauge from "../components/ui/RingGauge";
-import { formatAmount, isClosed, parseAmount, Refs, today, won } from "../lib";
+import {
+  formatAmount,
+  isClosed,
+  parseAmount,
+  Refs,
+  today,
+  won,
+  pctToBp,
+  bpToInput,
+} from "../lib";
 import PrepaidSection from "../PrepaidSection";
 import Bars from "../Bars";
 import CardBenefits, { bpToPct as bpToPctLabel } from "../CardBenefits";
 import PmChip, { autoColor, CHIP_PALETTE } from "../PmChip";
 import { CardsSkeleton } from "../Skeleton";
 import { useConfirm } from "../ConfirmModal";
+import { useLatest } from "../screenCache";
 
 const ISSUERS = [
   "신한카드",
@@ -70,9 +80,7 @@ const EMPTY = {
 type FormState = typeof EMPTY;
 
 // "1.5" → 150 (만분율). 빈 값이나 숫자가 아니면 0.
-const pctToBp = (s: string) => Math.round((Number(s) || 0) * 100);
 // 150 → "1.5" (0 이면 빈 칸으로 둬서 "설정 안 함"이 드러나게)
-const bpToPct = (bp: number) => (bp ? String(bp / 100) : "");
 
 // 카드 등록/수정 폼: 카드사, 카드명, 결제일, 실적 산정 시작일, 실적한도.
 function CardForm({
@@ -370,9 +378,12 @@ export default function CardsPage({ reloadRefs, refs }: { reloadRefs: () => void
 
   const selected = statuses.find((st) => st.card.id === selectedId) ?? null;
 
+  const beginSelect = useLatest();
   const select = async (st: store.CardStatus) => {
+    const latest = beginSelect();
     setSelectedId(st.card.id);
-    setBreakdown(await GetCardBreakdown(st.card.id, st.periodStart, st.periodEnd));
+    const b = await GetCardBreakdown(st.card.id, st.periodStart, st.periodEnd);
+    if (latest()) setBreakdown(b); // 카드를 빨리 바꿔 누를 때 이전 카드 내역이 덮어쓰지 않게
   };
 
   const edit = (st: store.CardStatus) =>
@@ -385,8 +396,8 @@ export default function CardsPage({ reloadRefs, refs }: { reloadRefs: () => void
       statementStartDay: st.card.statementStartDay ? String(st.card.statementStartDay) : "",
       perfTarget: st.card.perfTarget ? formatAmount(String(st.card.perfTarget)) : "",
       color: st.card.color || "",
-      cashbackPct: bpToPct(st.card.cashbackBp),
-      cashbackBonusPct: bpToPct(st.card.cashbackBonusBp),
+      cashbackPct: bpToInput(st.card.cashbackBp),
+      cashbackBonusPct: bpToInput(st.card.cashbackBonusBp),
       cashbackBonusDays: st.card.cashbackBonusDays ? String(st.card.cashbackBonusDays) : "",
       annualFee: st.card.annualFee ? formatAmount(String(st.card.annualFee)) : "",
       annualFeeGlobal: st.card.annualFeeGlobal ? formatAmount(String(st.card.annualFeeGlobal)) : "",

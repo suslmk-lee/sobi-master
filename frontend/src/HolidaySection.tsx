@@ -4,15 +4,15 @@ import { DeleteCustomHoliday, GetHolidays, SaveCustomHoliday } from "../wailsjs/
 import { app, holiday } from "../wailsjs/go/models";
 import IconTile from "./components/ui/IconTile";
 import DateInput from "./components/ui/DateInput";
+import { WEEKDAYS } from "./lib";
 
 // 공휴일 설정. 정기결제 자동 등록이 결제일을 다음 업무일로 미룰 때 이 달력을 쓴다.
 // 내장 표에는 음력 공휴일·대체공휴일·선거일까지 들어 있지만, 임시공휴일은 그때그때
 // 정해지고 표가 틀릴 수도 있으니 여기서 날짜를 추가하거나 업무일로 정정한다.
 
-const WD = ["일", "월", "화", "수", "목", "금", "토"];
 const label = (d: string) => {
   const t = new Date(d + "T00:00:00");
-  return `${t.getMonth() + 1}월 ${t.getDate()}일 (${WD[t.getDay()]})`;
+  return `${t.getMonth() + 1}월 ${t.getDate()}일 (${WEEKDAYS[t.getDay()]})`;
 };
 const isWeekend = (d: string) => {
   const w = new Date(d + "T00:00:00").getDay();

@@ -1,4 +1,4 @@
-import { ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
+import { ReactNode, useId, useRef, useState } from "react";
 import {
   Area,
   Bar,
@@ -43,22 +43,6 @@ export const compact = (n: number): string => {
 export function useAxisTick() {
   const tc = useThemeColors();
   return { fontSize: 11, fill: tc.axis, fontFamily: "var(--font-mono)" };
-}
-
-// useChartWidth 는 차트를 그릴 실제 폭(px)을 잰다. (직접 그리는 SVG 용)
-export function useChartWidth(fallback = 660) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [w, setW] = useState(fallback);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const measure = () => setW(Math.max(240, Math.round(el.clientWidth)));
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  return [ref, w] as const;
 }
 
 // 빈 데이터 문구
@@ -249,47 +233,6 @@ export function Donut({ rows, centerLabel }: { rows: store.NamedAmount[]; center
 }
 
 export type LineSeries = { name: string; color?: string; values: number[] };
-
-// monotonePath 는 점들을 지나는 부드러운 곡선(단조 3차 보간, Fritsch–Carlson).
-export function monotonePath(pts: [number, number][]): string {
-  const n = pts.length;
-  if (n === 0) return "";
-  if (n < 3) return pts.map((p, i) => `${i ? "L" : "M"} ${p[0]} ${p[1]}`).join(" ");
-  const dx: number[] = [];
-  const m: number[] = [];
-  for (let i = 0; i < n - 1; i++) {
-    dx[i] = pts[i + 1][0] - pts[i][0];
-    m[i] = dx[i] === 0 ? 0 : (pts[i + 1][1] - pts[i][1]) / dx[i];
-  }
-  const t: number[] = new Array(n);
-  t[0] = m[0];
-  t[n - 1] = m[n - 2];
-  for (let i = 1; i < n - 1; i++) t[i] = m[i - 1] * m[i] <= 0 ? 0 : (m[i - 1] + m[i]) / 2;
-  for (let i = 0; i < n - 1; i++) {
-    if (m[i] === 0) {
-      t[i] = 0;
-      t[i + 1] = 0;
-      continue;
-    }
-    const a = t[i] / m[i];
-    const b = t[i + 1] / m[i];
-    const s = a * a + b * b;
-    if (s > 9) {
-      const k = 3 / Math.sqrt(s);
-      t[i] = k * a * m[i];
-      t[i + 1] = k * b * m[i];
-    }
-  }
-  let d = `M ${pts[0][0]} ${pts[0][1]}`;
-  for (let i = 0; i < n - 1; i++) {
-    const h = dx[i] / 3;
-    d +=
-      ` C ${pts[i][0] + h} ${pts[i][1] + t[i] * h}` +
-      ` ${pts[i + 1][0] - h} ${pts[i + 1][1] - t[i + 1] * h}` +
-      ` ${pts[i + 1][0]} ${pts[i + 1][1]}`;
-  }
-  return d;
-}
 
 // niceMax 는 축 최댓값을 보기 좋은 수(1·2·2.5·5 ×10ⁿ)로 올린다.
 export function niceMax(v: number): number {

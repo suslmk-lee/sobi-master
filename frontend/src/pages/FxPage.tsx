@@ -26,7 +26,14 @@ import IconTile from "../components/ui/IconTile";
 import Modal, { Field, Segmented } from "../components/ui/Modal";
 import { Sk } from "../Skeleton";
 import { useConfirm } from "../ConfirmModal";
-import { formatAmount, parseAmount, today, won } from "../lib";
+import {
+  formatAmount,
+  parseAmount,
+  today,
+  won,
+  shortDate,
+  signedWon,
+} from "../lib";
 import DateInput from "../components/ui/DateInput";
 
 // ---------- 외화 모으기 ----------
@@ -55,10 +62,8 @@ const rateNum = (c: Cur, rate: number) =>
 const rateText = (c: Cur, rate: number) => (rate > 0 ? `${rateNum(c, rate)}원` : "-");
 const unitLabel = (c: Cur) => `${c.unit === 1 ? "1" : c.unit} ${c.code}`;
 
-const signedWon = (n: number) => (n > 0 ? "+" : n < 0 ? "−" : "") + won(Math.abs(n));
 const pct = (n: number, base: number) => (base > 0 ? `${n >= 0 ? "+" : "−"}${Math.abs((n / base) * 100).toFixed(1)}%` : "");
 const tone = (n: number) => (n > 0 ? "text-emerald-300" : n < 0 ? "text-rose-300" : "text-zinc-300");
-const shortDate = (d: string) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : "");
 
 // 외화 금액 입력: 숫자와 소수점(통화 소수 자리까지)만, 천 단위 쉼표
 function formatFxInput(c: Cur | undefined, s: string): string {

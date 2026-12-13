@@ -13,7 +13,6 @@ import {
   BatchDelete,
   BatchSetExcludePerf,
   CanUndo,
-  ClassifyTransaction,
   DeleteTransaction,
   ExportCSV,
   GetMerchantSuggestions,
@@ -51,6 +50,7 @@ import Portal from "../components/ui/Portal";
 import IconTile from "../components/ui/IconTile";
 import DateInput from "../components/ui/DateInput";
 import InstallmentFields, { EMPTY_INSTALLMENT, installmentApplies, installmentValues } from "../InstallmentFields";
+import { useLatest } from "../screenCache";
 
 const EMPTY_FORM = {
   date: "", // 폼을 열 때 오늘(또는 달력에서 고른 날)로 채운다
@@ -183,6 +183,8 @@ function ManualForm({
 
   // 자동완성 선택 시: 그 가맹점의 최근 거래 기준으로 메모·구분·귀속자·카테고리·결제수단 채움
   const pickSug = (s: store.MerchantSuggestion) => {
+    // 지난 거래의 카드가 이제 해지됐으면 채우지 않는다(선택지에 없어 빈칸으로 보이는데 그 카드로 저장되던 문제)
+    const pm = refs.paymentMethods.find((p) => p.id === s.paymentMethodId);
     setF((prev) => ({
       ...prev,
       merchant: s.merchant,
@@ -190,7 +192,7 @@ function ManualForm({
       direction: s.direction || prev.direction,
       memberId: s.memberId ? String(s.memberId) : prev.memberId,
       categoryId: s.categoryId ? String(s.categoryId) : "",
-      paymentMethodId: s.paymentMethodId ? String(s.paymentMethodId) : "",
+      paymentMethodId: pm && !isClosed(pm) ? String(pm.id) : "",
     }));
     closeSug();
   };
@@ -512,13 +514,16 @@ export default function Transactions({
   }, [month]);
   // 달력의 출퇴근 표시(출퇴근 일정을 넣은 교통카드가 있을 때). 못 읽으면 표시만 빠진다.
   const [commute, setCommute] = useState<store.CommuteCal[]>([]);
+  const beginCommute = useLatest();
   const loadCommute = useCallback(async () => {
+    const latest = beginCommute();
     try {
-      setCommute((await GetCommuteCalendar(month)) ?? []);
+      const c = (await GetCommuteCalendar(month)) ?? [];
+      if (latest()) setCommute(c);
     } catch {
-      setCommute([]);
+      if (latest()) setCommute([]);
     }
-  }, [month]);
+  }, [month, beginCommute]);
   useEffect(() => {
     if (view === "calendar") loadCommute();
   }, [view, loadCommute]);
@@ -572,16 +577,20 @@ export default function Transactions({
     [month, unclassifiedOnly, q, direction, categoryId, memberId, pmId, amountMin, amountMax, sort]
   );
 
+  const begin = useLatest();
   const load = useCallback(async () => {
+    const latest = begin();
     setLoading(true);
     try {
-      setTxs(await ListTransactions(buildFilter()));
+      const [list, undo] = await Promise.all([ListTransactions(buildFilter()), CanUndo()]);
+      if (!latest()) return;
+      setTxs(list);
       setSelected(new Set());
-      setCanUndo(await CanUndo());
+      setCanUndo(undo);
     } finally {
-      setLoading(false);
+      if (latest()) setLoading(false);
     }
-  }, [buildFilter]);
+  }, [buildFilter, begin]);
 
   // 필터 변경 시 250ms 디바운스로 재조회(타이핑마다 쿼리하지 않도록)
   useEffect(() => {

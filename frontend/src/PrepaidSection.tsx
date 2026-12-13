@@ -29,14 +29,15 @@ import {
   selectableMethods,
   today,
   won,
+  idOrUndef,
+  pctToBp,
+  bpToInput,
 } from "./lib";
 import DateInput from "./components/ui/DateInput";
 
 const QUICK_MEMOS = ["커트", "펌", "염색", "클리닉"];
 
 // "10" → 1000 (만분율), 1000 → "10"
-const pctToBp = (s: string) => Math.round((Number(s) || 0) * 100);
-const bpToPct = (bp: number) => (bp ? String(bp / 100) : "");
 
 // 충전 보너스 / 차감 할인이 붙는지 ("both" 는 둘 다)
 const hasBonus = (mode: string) => mode === "bonus" || mode === "both";
@@ -46,7 +47,6 @@ const bonusOf = (p: store.PrepaidPass, paid: number) =>
 const deductOf = (p: store.PrepaidPass, list: number) =>
   hasDiscount(p.discountMode) ? Math.round((list * (10000 - p.discountBp)) / 10000) : list;
 
-const idOrUndef = (s: string) => (s ? Number(s) : undefined);
 
 // ---------- 선불권 등록/수정 ----------
 function PassForm({
@@ -64,8 +64,8 @@ function PassForm({
     name: pass?.name ?? "",
     merchant: pass?.merchant ?? "",
     mode: pass?.discountMode || "bonus",
-    bonusPct: bpToPct(pass ? pass.bonusBp : 1000),
-    discountPct: bpToPct(pass ? pass.discountBp : 1000),
+    bonusPct: bpToInput(pass ? pass.bonusBp : 1000),
+    discountPct: bpToInput(pass ? pass.discountBp : 1000),
     opening: pass?.openingBalance ? formatAmount(String(pass.openingBalance)) : "",
     openingDate: pass?.openingDate ?? "",
     expiresAt: pass?.expiresAt ?? "",
@@ -336,7 +336,7 @@ function UseModal({
         <Field label="정가">
           <input className="input-field num" inputMode="numeric" autoFocus value={list} onChange={(e) => onList(e.target.value)} placeholder="0" />
         </Field>
-        <Field label={hasDiscount(p.discountMode) ? `차감액 (${bpToPct(p.discountBp)}% 할인 적용)` : "차감액"}>
+        <Field label={hasDiscount(p.discountMode) ? `차감액 (${bpToInput(p.discountBp)}% 할인 적용)` : "차감액"}>
           <input
             className="input-field num"
             inputMode="numeric"
@@ -803,12 +803,12 @@ export default function PrepaidSection({ refs }: { refs: Refs }) {
               <div className="mt-3 flex flex-wrap items-center gap-1.5">
                 {hasBonus(p.discountMode) && p.bonusBp > 0 && (
                   <span className="chip">
-                    충전 보너스 <span className="num">{bpToPct(p.bonusBp)}%</span>
+                    충전 보너스 <span className="num">{bpToInput(p.bonusBp)}%</span>
                   </span>
                 )}
                 {hasDiscount(p.discountMode) && p.discountBp > 0 && (
                   <span className="chip">
-                    차감 할인 <span className="num">{bpToPct(p.discountBp)}%</span>
+                    차감 할인 <span className="num">{bpToInput(p.discountBp)}%</span>
                   </span>
                 )}
                 {s.low && <span className="badge bg-amber-500/15 text-amber-300">재충전 필요</span>}

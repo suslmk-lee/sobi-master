@@ -1,5 +1,8 @@
 import { store } from "../wailsjs/go/models";
-import { won } from "./lib";
+import {
+  won,
+  WEEKDAYS,
+} from "./lib";
 import { ChartEmpty, compact } from "./charts";
 
 // 요일별 평균 지출 — "무슨 요일에 돈을 쓰나".
@@ -10,14 +13,13 @@ import { ChartEmpty, compact } from "./charts";
 // 세로 막대는 달력의 일~토 7칸과 같은 방향이라 두 카드를 나란히 읽을 수 있다.
 
 const NAMES = ["일요일", "월요일", "화요일", "수요일", "목요일", "금요일", "토요일"];
-const SHORT = ["일", "월", "화", "수", "목", "금", "토"];
 
 export default function WeekdayPanel({ data }: { data: store.CumCompare }) {
   const [y, m] = data.curMonth.split("-").map(Number);
   const days = new Date(y, m, 0).getDate();
   const upto = Math.min(data.compareDay, days);
 
-  const stat = SHORT.map(() => ({ total: 0, count: 0, spendDays: 0 }));
+  const stat = WEEKDAYS.map(() => ({ total: 0, count: 0, spendDays: 0 }));
   for (let d = 1; d <= upto; d++) {
     const amt = Math.max(0, (data.current[d - 1] ?? 0) - (d > 1 ? data.current[d - 2] ?? 0 : 0));
     const w = new Date(y, m - 1, d).getDay();
@@ -81,7 +83,7 @@ export default function WeekdayPanel({ data }: { data: store.CumCompare }) {
                   />
                 </div>
                 <span className={`text-[11px] font-medium ${i === 0 ? "text-rose-400" : i === 6 ? "text-sky-400" : "text-zinc-300"}`}>
-                  {SHORT[i]}
+                  {WEEKDAYS[i]}
                 </span>
                 <span className="num text-[10px] text-zinc-500">{s.spendDays}/{s.count}일</span>
               </div>

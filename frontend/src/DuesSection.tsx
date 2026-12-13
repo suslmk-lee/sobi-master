@@ -24,6 +24,12 @@ import {
   selectableMethods,
   today,
   won,
+  pad2,
+  addYM,
+  thisMonth,
+  shortDate,
+  daysUntil,
+  idOrUndef,
 } from "./lib";
 import DateInput from "./components/ui/DateInput";
 
@@ -31,24 +37,14 @@ import DateInput from "./components/ui/DateInput";
 // 친목회·동호회처럼 매달 정해진 돈을 내는 회비. 정기결제처럼 달마다 대조하지 않고 장부로 본다:
 // "어디까지 냈나"에서 출발해 그 뒤에 낸 돈으로 다음 달부터 채우고, 납부일이 지난 빈 달이 미납이다.
 
-const pad2 = (n: number) => String(n).padStart(2, "0");
 
-// "YYYY-MM" 에 n 개월을 더한다.
-function addYM(ym: string, n: number): string {
-  const y = Number(ym.slice(0, 4));
-  const m = Number(ym.slice(5, 7));
-  const d = new Date(y, m - 1 + n, 1);
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
-}
-
-const thisYM = () => today().slice(0, 7);
 
 // "2026-07" → "7월" (올해가 아니면 "2025년 12월")
 function ymLabel(ym: string): string {
   if (!ym) return "";
   const y = ym.slice(0, 4);
   const m = Number(ym.slice(5, 7));
-  return y === thisYM().slice(0, 4) ? `${m}월` : `${y}년 ${m}월`;
+  return y === thisMonth().slice(0, 4) ? `${m}월` : `${y}년 ${m}월`;
 }
 
 // 기간 → "7~11월분", 한 달이면 "11월분", 해가 다르면 "2025년 12월~2026년 2월분"
@@ -56,18 +52,15 @@ function rangeLabel(from: string, to: string): string {
   if (!from) return "";
   if (!to || from === to) return `${ymLabel(from)}분`;
   if (from.slice(0, 4) === to.slice(0, 4)) {
-    const y = from.slice(0, 4) === thisYM().slice(0, 4) ? "" : `${from.slice(0, 4)}년 `;
+    const y = from.slice(0, 4) === thisMonth().slice(0, 4) ? "" : `${from.slice(0, 4)}년 `;
     return `${y}${Number(from.slice(5, 7))}~${Number(to.slice(5, 7))}월분`;
   }
   return `${from.slice(0, 4)}년 ${Number(from.slice(5, 7))}월~${to.slice(0, 4)}년 ${Number(to.slice(5, 7))}월분`;
 }
 
-const shortDate = (d: string) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : "");
 
 function dday(d: string): string {
-  const a = new Date(`${today()}T00:00:00`).getTime();
-  const b = new Date(`${d}T00:00:00`).getTime();
-  const n = Math.round((b - a) / 86400000);
+  const n = daysUntil(d);
   return n === 0 ? "오늘" : n > 0 ? `D-${n}` : `D+${-n}`;
 }
 
@@ -128,7 +121,6 @@ function YmSelect({ value, onChange, label }: { value: string; onChange: (v: str
   );
 }
 
-const idOrUndef = (s: string) => (s ? Number(s) : undefined);
 
 // ---------- 회비 등록/수정 ----------
 function DuesForm({
@@ -153,15 +145,15 @@ function DuesForm({
     merchant: sub?.merchant ?? "",
     amount: sub ? formatAmount(String(sub.amount)) : "",
     day: String(sub?.billingDay || 10),
-    paidThrough: sub?.paidThrough || addYM(thisYM(), -1),
+    paidThrough: sub?.paidThrough || addYM(thisMonth(), -1),
     categoryId: defaultCat,
     memberId: sub?.memberId ? String(sub.memberId) : "",
     paymentMethodId: sub?.paymentMethodId ? String(sub.paymentMethodId) : "",
     changeOn: !!sub?.nextAmountYm,
     nextAmount: sub?.nextAmount ? formatAmount(String(sub.nextAmount)) : "",
-    nextAmountYm: sub?.nextAmountYm || addYM(thisYM(), 1),
+    nextAmountYm: sub?.nextAmountYm || addYM(thisMonth(), 1),
     endOn: !!sub?.endYm,
-    endYm: sub?.endYm || thisYM(),
+    endYm: sub?.endYm || thisMonth(),
     memo: sub?.memo ?? "",
     active: sub?.active ?? true,
   }));

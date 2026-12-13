@@ -52,15 +52,18 @@ function ConfirmDialog({ opts, onClose }: { opts: ConfirmOpts; onClose: (v: bool
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
+        e.stopPropagation(); // 뒤에 열린 창까지 Esc 로 닫히지 않게
         onClose(false);
       } else if (e.key === "Enter" && !(e.target instanceof HTMLButtonElement)) {
         // 버튼에 포커스가 있으면(Tab 으로 '취소'를 고른 경우 등) 그 버튼의 기본 동작에 맡긴다
         e.preventDefault();
+        e.stopPropagation();
         onClose(true);
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    // 캡처 단계에서 먼저 받아 막는다 — 아래 창들은 window 버블 단계에서 Esc 를 듣는다
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
 
   const danger = !!opts.danger;

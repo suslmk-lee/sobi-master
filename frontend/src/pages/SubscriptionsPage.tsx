@@ -17,6 +17,9 @@ import {
   Refs,
   selectableMethods,
   won,
+  thisMonth,
+  WEEKDAYS,
+  monthLabel,
 } from "../lib";
 import MonthPicker from "../MonthPicker";
 import ScheduleFields, { SCHEDULE_DEFAULTS, scheduleFromSub } from "../ScheduleFields";
@@ -30,6 +33,7 @@ import RecurringSuggestions, { candidateAmount } from "../RecurringSuggestions";
 import DuesSection from "../DuesSection";
 import TransitSection from "../TransitSection";
 import { useThemeColors } from "../appearance/AppearanceContext";
+import { useLatest } from "../screenCache";
 
 const BLANK = {
   id: 0,
@@ -53,13 +57,11 @@ const BLANK = {
 };
 type Form = typeof BLANK;
 
-const monthLabel = (ym: string) => `${Number(ym.slice(5))}월`;
 
 // "2026-10-26" → "10/26(월)"
-const WD = ["일", "월", "화", "수", "목", "금", "토"];
 const dayLabel = (d: string) => {
   const t = new Date(d + "T00:00:00");
-  return `${t.getMonth() + 1}/${t.getDate()}(${WD[t.getDay()]})`;
+  return `${t.getMonth() + 1}/${t.getDate()}(${WEEKDAYS[t.getDay()]})`;
 };
 
 // "YYYY-MM" 입력칸. 비울 수 있어야 해서 MonthPicker 대신 체크박스 + 선택기 조합을 쓴다.
@@ -75,7 +77,7 @@ function OptionalMonth({
   hint: string;
 }) {
   const on = value !== "";
-  const thisYm = new Date().toISOString().slice(0, 7);
+  const thisYm = thisMonth(); // 로컬 날짜 기준(UTC 로 자르면 매달 1일 오전 9시 전엔 전달이 된다)
   return (
     <div className="surface-inset flex flex-wrap items-center gap-3 px-3.5 py-2.5">
       <label className="flex items-center gap-2 text-sm text-zinc-300">
@@ -120,18 +122,22 @@ export default function SubscriptionsPage({
   const [confirm, confirmUI] = useConfirm();
   const theme = useThemeColors();
 
+  const begin = useLatest();
   const load = useCallback(async () => {
+    const latest = begin();
     setLoading(true);
     try {
       const [y, m] = month.split("-").map(Number);
-      setData(await GetSubscriptionMonth(y, m));
+      const d = await GetSubscriptionMonth(y, m);
+      if (!latest()) return;
+      setData(d);
       setErr("");
     } catch (e: any) {
-      setErr(String(e));
+      if (latest()) setErr(String(e));
     } finally {
-      setLoading(false);
+      if (latest()) setLoading(false);
     }
-  }, [month]);
+  }, [month, begin]);
 
   useEffect(() => {
     load();

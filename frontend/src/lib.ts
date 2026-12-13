@@ -54,12 +54,6 @@ export const DIRECTION_LABEL: Record<string, string> = {
   transfer: "이체",
 };
 
-export const KIND_OF_DIRECTION: Record<string, string> = {
-  income: "income",
-  expense: "expense",
-  transfer: "transfer",
-};
-
 // ── 결제수단 해지(보관) ──
 // closedAt 이 오늘 이전(또는 오늘)이면 해지된 결제수단이다. 빈 문자열은 사용 중.
 export const isClosed = (
@@ -110,3 +104,27 @@ export function memberForCategory(
   if (next !== undefined) return String(next);
   return filledByPrev ? baseline : currentMemberId;
 }
+
+// ── 날짜·숫자 표시 공용 도우미 (화면마다 따로 두던 것을 모았다) ──
+export const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
+export const pad2 = (n: number) => String(n).padStart(2, "0");
+/** "YYYY-MM" 에 n 개월을 더한다. */
+export const addYM = (ym: string, n: number) => {
+  const [y, m] = ym.split("-").map(Number);
+  const t = y * 12 + (m - 1) + n;
+  return `${Math.floor(t / 12)}-${pad2((t % 12) + 1)}`;
+};
+/** "2026-07" → "7월" */
+export const monthLabel = (ym: string) => `${Number(ym.slice(5, 7))}월`;
+/** "2026-07-05" → "7/5" (빈 값은 "") */
+export const shortDate = (d: string) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : "");
+/** base(기본 오늘)부터 d 까지 남은 날 수. 지났으면 음수. */
+export const daysUntil = (d: string, base: string = today()) =>
+  Math.round((new Date(`${d}T00:00:00`).getTime() - new Date(`${base}T00:00:00`).getTime()) / 86400000);
+/** +1,000원 / −1,000원 / 0원 */
+export const signedWon = (n: number) => (n > 0 ? "+" : n < 0 ? "−" : "") + won(Math.abs(n));
+/** 선택 칸 값("" = 없음) → id */
+export const idOrUndef = (s: string) => (s ? Number(s) : undefined);
+/** 입력 칸의 퍼센트("4.5") ↔ bp(450) */
+export const pctToBp = (s: string) => Math.round((Number(s) || 0) * 100);
+export const bpToInput = (bp: number) => (bp ? String(bp / 100) : "");
