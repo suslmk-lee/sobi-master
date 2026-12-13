@@ -48,9 +48,13 @@ func TestFixedHolidaySubstitutionRule(t *testing.T) {
 	subject := map[string]bool{
 		"03-01": true, "05-05": true, "08-15": true, "10-03": true, "10-09": true, "12-25": true,
 		"01-01": false, "06-06": false,
+		"05-01": true, "07-17": true, // 노동절·제헌절: 2026년부터
 	}
 	for year := range coveredYears {
 		for md, needs := range subject {
+			if (md == "05-01" || md == "07-17") && year < 2026 {
+				continue
+			}
 			d := day(itoa4(year) + "-" + md)
 			if !isWeekend(d) {
 				continue
@@ -163,6 +167,12 @@ func TestUncoveredYearFallsBackToFixedSolar(t *testing.T) {
 	}
 	if h, name := cal.Holiday(day("2030-08-15")); !h || name != "광복절" {
 		t.Errorf("표 없는 해에 양력 고정 공휴일이 빠짐: %v %q", h, name)
+	}
+	if h, name := cal.Holiday(day("2030-07-17")); !h || name != "제헌절" {
+		t.Errorf("표 없는 해에 제헌절이 빠짐: %v %q", h, name)
+	}
+	if h, _ := cal.Holiday(day("2023-07-17")); h {
+		t.Error("2026년 전 제헌절이 공휴일로 잡힘")
 	}
 	if h, _ := cal.Holiday(day("2030-02-04")); h {
 		t.Error("표 없는 해에 임의 날짜가 공휴일로 잡힘")
