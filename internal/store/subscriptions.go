@@ -234,10 +234,8 @@ func (s *Store) SaveSubscription(sub Subscription) (Subscription, error) {
 	if err := s.resolveAutoSince(&sub); err != nil {
 		return sub, err
 	}
-	if sub.Kind == KindTransit {
-		if err := s.resetTransitSinceOnResume(&sub); err != nil {
-			return sub, err
-		}
+	if err := s.resetSinceOnResume(&sub); err != nil {
+		return sub, err
 	}
 	args := []interface{}{
 		sub.Name, sub.Merchant, sub.Amount, sub.Cycle, sub.BillingDay, sub.BillingMonth,

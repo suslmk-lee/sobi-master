@@ -565,14 +565,20 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
 	if p.StartDate != old.StartDate && p.StartDate < todayStr {
 		p.StartDate = old.StartDate
 	}
-	// 한 번만 사는 목표 매수를 다시 켜면(조건을 바꿔) 새로 기다린다
-	if p.Kind == "target" && p.DoneAt != "" && p.Active && !old.Active {
-		p.DoneAt = ""
+	if p.Active && !old.Active {
+		// 다시 켜면 오늘부터 — 꺼 둔 동안의 날을 한꺼번에 사지 않는다(그 날들의 매수는 실제로 없었다)
+		if y := nowFunc().AddDate(0, 0, -1).Format(dateLayout); p.LastRun < y {
+			p.LastRun = y
+		}
+		// 한 번만 사는 목표 매수를 다시 켜면(조건을 바꿔) 새로 기다린다
+		if p.Kind == "target" {
+			p.DoneAt = ""
+		}
 	}
 	_, err = s.exec(`UPDATE fx_plans SET kind=?, currency=?, unit=?, amount=?, target_rate=?, repeating=?, weekdays_only=?,
-	start_date=?, end_date=?, active=?, done_at=?, memo=? WHERE id=?`,
+	start_date=?, end_date=?, active=?, last_run=GREATEST(last_run, ?), done_at=?, memo=? WHERE id=?`,
 		p.Kind, p.Currency, p.Unit, p.Amount, p.TargetRate, boolToInt(p.Repeating), boolToInt(p.WeekdaysOnly),
-		p.StartDate, p.EndDate, boolToInt(p.Active), p.DoneAt, p.Memo, p.ID)
+		p.StartDate, p.EndDate, boolToInt(p.Active), p.LastRun, p.DoneAt, p.Memo, p.ID)
 	return p, err
 }
 

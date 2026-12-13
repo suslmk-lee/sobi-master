@@ -30,13 +30,10 @@ type App struct {
 	cl  *classifier.Classifier
 	// open 은 DB 에 접속한다. 데스크톱은 config.json, 서버는 환경 변수의 연결 문자열을 쓴다.
 	open func() (*store.Store, error)
-	// lastDeleted 는 일괄/단건 삭제 직후 복원(Undo)을 위한 백업.
-	lastDeleted []store.Transaction
-	// lastDeletedLinks 는 삭제된 거래 중 선불권 충전이었던 것의 연결(원래 거래 ID 기준).
-	// 삭제 취소는 새 ID 로 거래를 다시 만들기 때문에, 이 표로 새 거래에 연결을 되살린다.
-	lastDeletedLinks map[int64]store.PrepaidLink
-	// lastDeletedDues 는 삭제된 거래 중 회비 납부로 넣었거나 회비 아님으로 뺐던 것의 연결.
-	lastDeletedDues map[int64]store.DuesLink
+	// lastDeleted 는 일괄/단건 삭제 직후 복원(Undo)을 위한 백업, lastDeletedLinks 는 그 거래들에 걸려 있던
+	// 연결(선불권·회비·정기결제·교통카드·바구니·예정 지출). 삭제 취소는 원래 번호로 되살린다.
+	lastDeleted      []store.Transaction
+	lastDeletedLinks store.DeletedLinks
 	// backupMu 는 로컬 백업을 한 번에 하나만 수행하도록 직렬화한다.
 	backupMu   sync.Mutex
 	backupDone chan struct{}
@@ -573,14 +570,11 @@ func (a *App) DeleteTransaction(id int64) error {
 		return err
 	}
 	if t, err := a.st.GetTransaction(id); err == nil {
-		links, lerr := a.st.PrepaidLinksFor([]int64{id})
-		logIf("DeleteTransaction(선불권 연결 백업)", lerr)
-		dues, derr := a.st.DuesLinksFor([]int64{id})
-		logIf("DeleteTransaction(회비 연결 백업)", derr)
+		links, lerr := a.st.DeletedLinksFor([]int64{id})
+		logIf("DeleteTransaction(연결 백업)", lerr)
 		a.mu.Lock()
 		a.lastDeleted = []store.Transaction{t}
 		a.lastDeletedLinks = links
-		a.lastDeletedDues = dues
 		a.mu.Unlock()
 	}
 	return a.st.DeleteTransaction(id)
@@ -595,11 +589,7 @@ func (a *App) BatchDelete(ids []int64) error {
 	if err != nil {
 		return err
 	}
-	links, err := a.st.PrepaidLinksFor(ids)
-	if err != nil {
-		return err
-	}
-	dues, err := a.st.DuesLinksFor(ids)
+	links, err := a.st.DeletedLinksFor(ids)
 	if err != nil {
 		return err
 	}
@@ -608,41 +598,28 @@ func (a *App) BatchDelete(ids []int64) error {
 	}
 	a.mu.Lock()
 	a.lastDeletedLinks = links
-	a.lastDeletedDues = dues
 	a.lastDeleted = backup
 	a.mu.Unlock()
 	return nil
 }
 
-// UndoDelete 는 마지막 삭제(단건/일괄)를 되돌린다. 새 ID로 다시 추가된다.
+// UndoDelete 는 마지막 삭제(단건/일괄)를 원래 번호 그대로 되돌린다. 전부 되살리거나, 실패하면 아무것도 바꾸지
+// 않고 백업을 남겨 다시 시도할 수 있게 한다.
 func (a *App) UndoDelete() (int, error) {
 	if err := a.ensure(); err != nil {
 		return 0, err
 	}
 	a.mu.Lock()
-	backup := a.lastDeleted
-	links := a.lastDeletedLinks
-	dues := a.lastDeletedDues
-	a.lastDeleted = nil
-	a.lastDeletedLinks = nil
-	a.lastDeletedDues = nil
-	a.mu.Unlock()
-	n := 0
-	for _, t := range backup {
-		oldID := t.ID
-		t.ID = 0
-		newID, err := a.st.AddTransaction(t)
-		if err != nil {
-			return n, err
-		}
-		if l, ok := links[oldID]; ok {
-			logIf("UndoDelete(선불권 연결 복원)", a.st.RestorePrepaidLink(newID, l))
-		}
-		if l, ok := dues[oldID]; ok {
-			logIf("UndoDelete(회비 연결 복원)", a.st.RestoreDuesLink(newID, l))
-		}
-		n++
+	defer a.mu.Unlock()
+	if len(a.lastDeleted) == 0 {
+		return 0, nil
 	}
+	if err := a.st.RestoreDeleted(a.lastDeleted, a.lastDeletedLinks); err != nil {
+		logIf("UndoDelete", err)
+		return 0, err
+	}
+	n := len(a.lastDeleted)
+	a.lastDeleted, a.lastDeletedLinks = nil, store.DeletedLinks{}
 	return n, nil
 }
 

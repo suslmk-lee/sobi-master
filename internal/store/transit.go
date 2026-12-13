@@ -155,10 +155,10 @@ func normalizeTransit(sub *Subscription) error {
 	return nil
 }
 
-// resetTransitSinceOnResume 은 꺼 두었던 교통카드를 다시 켤 때 자동 기록 시작 월을 이번 달로 옮긴다.
-// 쉬는 동안의 달을 켜는 순간 한꺼번에 '추정'으로 채우지 않게.
-func (s *Store) resetTransitSinceOnResume(sub *Subscription) error {
-	if sub.ID == 0 || !sub.Active {
+// resetSinceOnResume 은 꺼 두었던 정기결제(교통카드 포함)를 다시 켤 때 자동 등록 시작 월을 이번 달로 옮긴다.
+// 쉬는 동안의 달을 켜는 순간 한꺼번에 거래(교통카드는 '추정')로 채우지 않게.
+func (s *Store) resetSinceOnResume(sub *Subscription) error {
+	if sub.ID == 0 || !sub.Active || !sub.AutoPost {
 		return nil
 	}
 	var wasActive int

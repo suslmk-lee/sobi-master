@@ -461,55 +461,6 @@ ORDER BY t.date DESC, t.id DESC`)
 	return out, rows.Err()
 }
 
-// ---- 삭제 취소용: 충전 연결 백업/복원 ----
-
-// PrepaidLink 는 거래 하나의 선불권 충전 연결(삭제 취소 때 복원용).
-type PrepaidLink struct {
-	PassID int64
-	Credit int64
-}
-
-// PrepaidLinksFor 는 거래 ID 들에 걸린 충전 연결을 거래 ID 별로 돌려준다.
-func (s *Store) PrepaidLinksFor(ids []int64) (map[int64]PrepaidLink, error) {
-	out := map[int64]PrepaidLink{}
-	for start := 0; start < len(ids); start += idChunk {
-		end := start + idChunk
-		if end > len(ids) {
-			end = len(ids)
-		}
-		ph, args := idPlaceholders(ids[start:end])
-		rows, err := s.query(`SELECT transaction_id, pass_id, credit FROM prepaid_charges WHERE transaction_id IN (`+ph+`)`, args...)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var tid int64
-			var l PrepaidLink
-			if err := rows.Scan(&tid, &l.PassID, &l.Credit); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			out[tid] = l
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		rows.Close()
-	}
-	return out, nil
-}
-
-// RestorePrepaidLink 는 새로 다시 만든 거래(txID)에 충전 연결을 되살린다. 그 사이 선불권이
-// 지워졌다면 아무 일도 하지 않는다.
-func (s *Store) RestorePrepaidLink(txID int64, l PrepaidLink) error {
-	_, err := s.exec(`
-INSERT INTO prepaid_charges(transaction_id, pass_id, credit)
-SELECT ?, id, ? FROM prepaid_passes WHERE id = ?
-ON CONFLICT (transaction_id) DO NOTHING`, txID, l.Credit, l.PassID)
-	return err
-}
-
 // ---- 사용(차감) ----
 
 // SavePrepaidUse 는 사용 기록을 검증해 저장한다(ID 0 이면 새로). Deducted 가 0 이고 정가가 있으면

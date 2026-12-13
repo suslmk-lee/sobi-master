@@ -307,20 +307,25 @@ func TestPrepaidRestoreLink(t *testing.T) {
 	st := prepaidTestStore(t)
 	p, _ := st.SavePrepaidPass(PrepaidPass{Name: "A", Merchant: "샵", DiscountMode: "bonus", BonusBp: 1000, Active: true})
 	c, _ := st.AddPrepaidCharge(p.ID, "2026-06-01", 10000, 0, 0, "")
-	links, err := st.PrepaidLinksFor([]int64{c.TransactionID, 424242})
-	if err != nil || len(links) != 1 || links[c.TransactionID].Credit != 11000 {
+	links, err := st.DeletedLinksFor([]int64{c.TransactionID, 424242})
+	if err != nil || len(links.Prepaid) != 1 || links.Prepaid[c.TransactionID].Credit != 11000 {
 		t.Fatalf("links: %v %+v", err, links)
 	}
-	newID, _ := st.AddTransaction(Transaction{Date: "2026-06-01", Amount: 10000, Direction: "expense", Merchant: "샵"})
-	if err := st.RestorePrepaidLink(newID, links[c.TransactionID]); err != nil {
+	tx, _ := st.GetTransaction(c.TransactionID)
+	if err := st.DeleteTransaction(c.TransactionID); err != nil {
 		t.Fatal(err)
 	}
-	if tx, _ := st.GetTransaction(newID); tx.PrepaidName != "A" {
-		t.Errorf("복원 실패: %q", tx.PrepaidName)
+	if err := st.RestoreDeleted([]Transaction{tx}, links); err != nil {
+		t.Fatal(err)
 	}
-	// 선불권이 사라졌으면 조용히 건너뜀
-	id2, _ := st.AddTransaction(Transaction{Date: "2026-06-01", Amount: 1, Direction: "expense", Merchant: "샵"})
-	if err := st.RestorePrepaidLink(id2, PrepaidLink{PassID: 99999, Credit: 1}); err != nil {
+	if got, _ := st.GetTransaction(c.TransactionID); got.PrepaidName != "A" {
+		t.Errorf("복원 실패: %q", got.PrepaidName)
+	}
+	// 선불권이 사라졌으면 그 연결만 조용히 건너뜀
+	tx2, _ := st.GetTransaction(c.TransactionID)
+	st.DeleteTransaction(tx2.ID)
+	gone := DeletedLinks{Prepaid: map[int64]PrepaidLink{tx2.ID: {PassID: 99999, Credit: 1}}}
+	if err := st.RestoreDeleted([]Transaction{tx2}, gone); err != nil {
 		t.Errorf("없는 선불권 복원 오류: %v", err)
 	}
 }
