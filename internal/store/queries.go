@@ -655,11 +655,19 @@ func (s *Store) AddTransaction(t Transaction) (int64, error) {
 
 func (s *Store) UpdateTransaction(t Transaction) error {
 	months, rate := normInstallment(t)
+	// 선불권 충전 거래면 적립액도 새 금액으로 다시 계산한다(적립액은 늘 충전액과 선불권 보너스율로 정해진다 —
+	// prepaidCredit 과 같은 식, 반올림도 같다). 한 문장이라 일괄 분류에서도 왕복이 늘지 않는다.
 	_, err := s.exec(`
+WITH u AS (
 UPDATE transactions SET date=?, amount=?, direction=?, merchant=?, memo=?,
 	member_id=?, category_id=?, payment_method_id=?, auto_classified=?, exclude_perf=?, paid_at=?,
 	installment_months=?, installment_rate_bp=?
-WHERE id=?`,
+WHERE id=? RETURNING id, amount
+)
+UPDATE prepaid_charges pc SET credit = CASE WHEN pp.discount_mode IN ('bonus','both')
+	THEN u.amount + ROUND(u.amount * pp.bonus_bp / 10000.0)::bigint ELSE u.amount END
+FROM u, prepaid_passes pp
+WHERE pc.transaction_id = u.id AND pp.id = pc.pass_id`,
 		t.Date, t.Amount, t.Direction, strings.TrimSpace(t.Merchant), t.Memo,
 		nullableID(t.MemberID), nullableID(t.CategoryID), nullableID(t.PaymentMethodID),
 		boolToInt(t.AutoClassified), boolToInt(t.ExcludePerf), strings.TrimSpace(t.PaidAt),

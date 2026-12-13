@@ -355,3 +355,32 @@ func TestBackupIncludesPrepaid(t *testing.T) {
 		t.Errorf("백업 credit=%d err=%v", credit, err)
 	}
 }
+
+// 충전 거래 금액을 고치면 적립액도 따라 바뀐다(보너스 10%: 30만 → 33만, 3만으로 고치면 3.3만).
+func TestPrepaidCreditFollowsEdit(t *testing.T) {
+	st := prepaidTestStore(t)
+	p, _ := st.SavePrepaidPass(PrepaidPass{Name: "헤어", Merchant: "헤어샵", DiscountMode: "bonus", BonusBp: 1000, Active: true})
+	c, err := st.AddPrepaidCharge(p.ID, "2026-06-01", 300000, 0, 0, "")
+	if err != nil || c.Credit != 330000 {
+		t.Fatalf("충전: %+v %v", c, err)
+	}
+	tx, _ := st.GetTransaction(c.TransactionID)
+	tx.Amount = 30000
+	if err := st.UpdateTransaction(tx); err != nil {
+		t.Fatal(err)
+	}
+	links, _ := st.DeletedLinksFor([]int64{tx.ID})
+	if got := links.Prepaid[tx.ID].Credit; got != 33000 {
+		t.Errorf("적립액 %d (33,000 이어야 함)", got)
+	}
+	// 연결 없는 거래 수정은 그대로 된다
+	plain, _ := st.AddTransaction(Transaction{Date: "2026-06-02", Amount: 1000, Direction: "expense", Merchant: "x"})
+	pt, _ := st.GetTransaction(plain)
+	pt.Memo = "메모"
+	if err := st.UpdateTransaction(pt); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.GetTransaction(plain); got.Memo != "메모" {
+		t.Errorf("일반 거래 수정 안 됨: %q", got.Memo)
+	}
+}

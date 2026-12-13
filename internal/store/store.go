@@ -411,21 +411,23 @@ func (s *Store) migrate() error {
 	return err
 }
 
-// schemaState 는 DB 에 남은 스키마 지문과 데이터(구성원)가 있는지를 한 번에 읽는다.
+// schemaState 는 DB 에 남은 스키마 지문과 데이터가 있는지(hasDataSQL)를 한 번에 읽는다.
 // 표가 아직 없으면(새 DB) 오류가 난다 — 그때는 스키마를 적용하면 된다.
 func (s *Store) schemaState() (stamp string, hasData bool, err error) {
 	err = s.db.QueryRow(`SELECT COALESCE((SELECT value FROM app_settings WHERE key = '` + keySchemaStamp + `'), ''),
-       EXISTS (SELECT 1 FROM members)`).Scan(&stamp, &hasData)
+       `+hasDataSQL).Scan(&stamp, &hasData)
 	return
 }
 
 func (s *Store) isEmpty() (bool, error) {
-	var n int
-	if err := s.queryRow(`SELECT COUNT(*) FROM members`).Scan(&n); err != nil {
-		return false, err
-	}
-	return n == 0, nil
+	var has bool
+	err := s.db.QueryRow(`SELECT ` + hasDataSQL).Scan(&has)
+	return !has, err
 }
+
+// hasDataSQL 은 "이미 쓰던 DB" 판정. 귀속자를 모두 지운 DB 를 새 DB 로 보고 기본값을 다시 채우지 않게
+// 카테고리·거래도 함께 본다.
+const hasDataSQL = `(EXISTS (SELECT 1 FROM members) OR EXISTS (SELECT 1 FROM categories) OR EXISTS (SELECT 1 FROM transactions))`
 
 // seedDefaults 는 새 DB에 기본 귀속자/카테고리를 채운다.
 func (s *Store) seedDefaults() error {

@@ -181,6 +181,18 @@ func TestSplitSlashCategories(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// 부가 있는 주 "식비/간식" 은 "식비" 아래로 옮기지 않는다(3단 계층 방지)
+	snack, err := st.AddCategory("식비/간식", "expense", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AddCategory("과자", "expense", snack.ID); err != nil {
+		t.Fatal(err)
+	}
+	// 앱을 열 때 이미 한 번 돌아 표시가 남아 있으므로 지우고 다시 돌린다
+	if _, err := st.db.Exec(`DELETE FROM app_settings WHERE key=$1`, splitSlashKey); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.splitSlashCategories(); err != nil {
 		t.Fatalf("splitSlashCategories: %v", err)
 	}
@@ -205,8 +217,23 @@ func TestSplitSlashCategories(t *testing.T) {
 		t.Error(`"회비/경조사" 는 그대로 유지돼야 함 ("회비" 카테고리가 없으므로)`)
 	}
 
-	// 멱등: 다시 실행해도 변화 없음
+	for _, c := range cats {
+		if c.FullName == "식비 > 간식" {
+			t.Error(`부가 있는 "식비/간식" 이 옮겨짐`)
+		}
+	}
+
+	// 한 번만: 나중에 주 "회비" 를 만들어도 "회비/경조사" 는 말없이 옮겨지지 않는다
+	if _, err := st.AddCategory("회비", "expense", 0); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.splitSlashCategories(); err != nil {
 		t.Fatal(err)
+	}
+	cats, _ = st.ListCategories()
+	for _, c := range cats {
+		if c.FullName == "회비 > 경조사" {
+			t.Error(`정리를 마친 뒤 "회비/경조사" 가 옮겨짐`)
+		}
 	}
 }

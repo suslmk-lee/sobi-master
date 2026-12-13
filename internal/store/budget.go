@@ -8,6 +8,13 @@ import (
 // budgetDefault 은 "매월 기본" 예산을 나타내는 ym 값.
 const budgetDefault = "*"
 
+// 바구니에서 낸 몫(basket_entries kind='spend', 음수)을 뺀 지출. 예산·낭비율처럼 "평소 씀씀이"를 볼 때는
+// 모두 이 식을 쓴다(t 는 transactions 별칭). 한 곳에서만 빠지면 화면마다 예산 사용률이 달라진다.
+const (
+	basketSpendJoin = `LEFT JOIN basket_entries be ON be.transaction_id = t.id AND be.kind = 'spend'`
+	netSpend        = `t.amount + COALESCE(be.amount, 0)`
+)
+
 // Budget 은 카테고리 예산. Ym 이 "*" 면 매월 기본, "YYYY-MM" 이면 해당 월 전용.
 type Budget struct {
 	CategoryID int64  `json:"categoryId"`
@@ -119,9 +126,9 @@ WHERE b.ym = ? OR b.ym = ?`, budgetDefault, target)
 	//    주 카테고리 예산은 하위 부 지출까지 합산해 판정한다(부에 붙은 지출도 주 예산에 포함).
 	spent := map[int64]int64{}
 	srows, err := s.query(`
-SELECT t.category_id, c.parent_id, SUM(t.amount + COALESCE(be.amount, 0))
+SELECT t.category_id, c.parent_id, SUM(`+netSpend+`)
 FROM transactions t JOIN categories c ON c.id = t.category_id
-LEFT JOIN basket_entries be ON be.transaction_id = t.id AND be.kind = 'spend'
+`+basketSpendJoin+`
 WHERE t.date LIKE ? AND t.direction='expense'
 GROUP BY 1, 2`, target+"%")
 	if err != nil {

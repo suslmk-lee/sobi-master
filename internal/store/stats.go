@@ -961,8 +961,10 @@ type CategoryDetail struct {
 	Prev         int64         `json:"prev"`      // 비교 기간 지출
 	Share        int           `json:"share"`     // 기간 총지출 대비 비중(%)
 	Budget       int64         `json:"budget"`    // 유효 예산(월 기간만, 없으면 0)
-	BudgetPct    int           `json:"budgetPct"` // 예산 사용률(%)
-	Over         bool          `json:"over"`      // 예산 초과
+	// BudgetSpent 는 예산 판정에 쓰는 지출: 바구니에서 낸 몫을 뺀 것(예산 화면 BudgetStatuses 와 같은 식).
+	BudgetSpent int64 `json:"budgetSpent"`
+	BudgetPct   int   `json:"budgetPct"` // 예산 사용률(%)
+	Over        bool  `json:"over"`      // 예산 초과
 	ByMember     []NamedAmount `json:"byMember"`
 	ByPayment    []NamedAmount `json:"byPayment"`
 	TopMerchants []NamedAmount `json:"topMerchants"`
@@ -1129,6 +1131,12 @@ WHERE `+catScope+` AND direction='expense' AND date >= ? AND date <= ?`,
 		},
 		func() error {
 			return s.queryRow(`
+SELECT COALESCE(SUM(`+netSpend+`),0) FROM transactions t `+basketSpendJoin+`
+WHERE `+catScopeT+` AND t.direction='expense' AND t.date >= ? AND t.date <= ?`,
+				categoryID, categoryID, fromS, toS).Scan(&d.BudgetSpent)
+		},
+		func() error {
+			return s.queryRow(`
 SELECT COALESCE(SUM(amount),0) FROM transactions
 WHERE `+catScope+` AND direction='expense' AND date >= ? AND date <= ?`,
 				categoryID, categoryID, pFromS, pToS).Scan(&d.Prev)
@@ -1229,8 +1237,8 @@ GROUP BY 1`, months[0], months[n-1])
 		d.Budget = amt
 	}
 	if d.Budget > 0 {
-		d.BudgetPct = int(d.Total * 100 / d.Budget)
-		d.Over = d.Total > d.Budget
+		d.BudgetPct = int(d.BudgetSpent * 100 / d.Budget)
+		d.Over = d.BudgetSpent > d.Budget
 	}
 	d.BySub = []NamedAmount{}
 	if d.IsMain && bySub != nil {

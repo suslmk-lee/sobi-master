@@ -278,3 +278,48 @@ func TestBackupKeepsSpendClass(t *testing.T) {
 		t.Errorf("백업의 지출 성격 %q (%v)", v, err)
 	}
 }
+
+// 거래가 아직 없는 이번 달도 대시보드 예산 뷰에 예산 줄이 나온다(앱 예산 화면과 같게).
+func TestDashBudgetCurrentMonthWithoutTx(t *testing.T) {
+	st := openTestStore(t)
+	var catID int64
+	if err := st.queryRow(`SELECT id FROM categories WHERE name='식비' AND parent_id IS NULL`).Scan(&catID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetBudget(catID, "*", 500000); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := st.queryRow(`SELECT COUNT(*) FROM dash.budget_status_monthly
+WHERE ym = to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYYY-MM') AND category_id = ?`, catID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Errorf("이번 달 예산 줄 %d개 (1개여야 함)", n)
+	}
+}
+
+// 통계 카테고리 상세의 예산 사용률은 예산 화면처럼 바구니에서 낸 몫을 뺀다(식비 10월: 800,000 중 150,000 은 바구니).
+func TestCategoryDetailBudgetExcludesBasket(t *testing.T) {
+	st := openTestStore(t)
+	healthFixture(t, st)
+	cats, _ := st.ListCategories()
+	food := findCatID(cats, "식비")
+	d, err := st.CategoryDetail(2026, 10, food, "month", date("2026-10-31"), 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bs, err := st.BudgetStatuses(2026, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want int64 = -1
+	for _, b := range bs {
+		if b.CategoryID == food {
+			want = b.Spent
+		}
+	}
+	if d.Total != 800000 || d.BudgetSpent != 650000 || d.BudgetSpent != want || d.BudgetPct != 650000*100/280000 {
+		t.Errorf("총 %d 예산용 %d(예산 화면 %d) 사용률 %d%%", d.Total, d.BudgetSpent, want, d.BudgetPct)
+	}
+}

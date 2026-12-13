@@ -61,6 +61,8 @@ const dashBudgetCTE = `bm AS (
   SELECT DISTINCT substr(date, 1, 7) AS ym FROM transactions
   UNION
   SELECT ym FROM budgets WHERE ym <> '*'
+  UNION -- 거래가 아직 없는 이번 달도 예산 줄은 보인다(앱 예산 화면과 같게)
+  SELECT to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYYY-MM')
 ),
 eff AS (
   SELECT DISTINCT ON (bm.ym, b.category_id) bm.ym, b.category_id, b.amount, b.ym <> '*' AS override
