@@ -74,6 +74,43 @@ git commit -am "release: v1.1.0" && git tag v1.1.0 && git push origin HEAD v1.1.
 DMG 를 첨부해 게시한다. 태그는 반드시 `v<버전>`, 설명은 마크다운(제목 `##`, 목록 `-`)을 쓴다.
 초안(draft)·사전 배포(pre-release)로 올린 릴리스는 앱이 무시한다.
 
+## 모바일 API 서버 (Fly.io)
+
+모바일 앱은 `cmd/server` 를 거쳐 데스크톱 앱과 같은 DB 를 쓴다.
+`POST /api/rpc/{메서드}` 의 본문(위치 인자의 JSON 배열)으로 데스크톱 화면이 부르는 것과 같은 API 를 부르고,
+`GET /api/methods` 로 열려 있는 메서드와 인자 타입을 본다. 로컬 백업 같은 데스크톱 전용 기능은 열지 않는다.
+
+| 환경 변수 | 설명 |
+| --- | --- |
+| `DATABASE_URL` | 필수. Postgres 연결 문자열(`config.json` 의 `database_url` 과 같은 값) |
+| `API_KEY` | 필수. 모든 `/api/*` 요청의 `Authorization: Bearer <API_KEY>` |
+| `ALLOW_NO_AUTH` | `1` 이면 `API_KEY` 없이 시작(로컬 개발 전용) |
+| `PORT` | 기본 8080 |
+| `CORS_ORIGINS` | 쉼표로 구분한 허용 출처. 비우면 모두 허용 |
+| `TZ` | `Asia/Seoul` (컨테이너에는 이미 설정됨) |
+
+로컬 실행(저장소 최상위에서):
+
+```sh
+API_KEY=... DATABASE_URL=... go run ./cmd/server
+```
+
+배포(처음 한 번은 앱을 만들고 비밀 값을 넣는다. 앱 이름이 이미 쓰이고 있으면 `fly.toml` 의 `app` 을 바꾼다):
+
+```sh
+fly launch --no-deploy --copy-config
+fly secrets set DATABASE_URL='...' API_KEY="$(openssl rand -hex 32)"
+fly deploy
+```
+
+`main` 에 서버 관련 파일이 푸시되면 GitHub Actions 가 배포한다. 저장소 Secrets 에 `FLY_API_TOKEN` 을 넣어 두어야 한다.
+
+- 정기결제 자동 등록·환율·백업 루프는 서버에서 돌지 않는다(데스크톱 앱이 맡는다).
+- 요청이 없으면 머신이 꺼지므로 첫 요청은 몇 초 걸릴 수 있고, "삭제 되돌리기" 기록도 그때 사라진다.
+- 데스크톱 앱의 버전을 올리면 서버도 다시 배포해 같은 코드를 쓰게 한다.
+- **보안**: API 키가 유일한 문이다. 키를 아는 사람은 가계부 전체를 읽고 고칠 수 있다.
+  길고 무작위인 값을 쓰고, 새어 나갔으면 `fly secrets set API_KEY=...` 로 바로 바꾼다.
+
 ## 설정 파일 (config.json) — 필수
 
 앱이 Supabase 에 접속하려면 설정 파일이 있어야 한다. 파일이 없으면

@@ -1,0 +1,28 @@
+# 모바일 API 서버. 비밀 값(DATABASE_URL, API_KEY)은 여기 적지 말고 `fly secrets set` 으로 넣는다.
+app = 'sobi-api'
+primary_region = 'nrt'
+
+[build]
+
+[env]
+  PORT = '8080'
+  TZ = 'Asia/Seoul'
+  GIN_MODE = 'release'
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = 'stop'
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    method = 'GET'
+    path = '/health'
+    interval = '30s'
+    timeout = '5s'
+    grace_period = '20s'
+
+[[vm]]
+  memory = '256mb'
+  cpus = 1
