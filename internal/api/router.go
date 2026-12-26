@@ -82,7 +82,7 @@ func serveRPC(c *gin.Context, reg *registry) {
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 	case err != nil:
 		log.Printf("rpc %s: %v", name, err)
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": publicError(err)})
 	default:
 		c.JSON(http.StatusOK, res)
 	}
@@ -105,4 +105,17 @@ func auth(key string, allowNoAuth bool) gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		}
 	}
+}
+
+// publicError 는 앱에 돌려줄 오류 문구. DB 접속 오류에는 접속 사용자·호스트·DB 이름이 들어 있어
+// 그대로 내보내지 않고 짧은 안내로 바꾼다(자세한 내용은 서버 로그에 남는다).
+func publicError(err error) string {
+	msg := err.Error()
+	low := strings.ToLower(msg)
+	for _, s := range []string{"failed to connect", "dial tcp", "connection refused", "password authentication", "sslmode", "postgres://", "postgresql://"} {
+		if strings.Contains(low, s) {
+			return "서버가 데이터베이스에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요"
+		}
+	}
+	return msg
 }
