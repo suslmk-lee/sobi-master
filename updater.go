@@ -27,23 +27,15 @@ import (
 	"time"
 
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"sobi/internal/version"
 )
 
 //go:embed wails.json
 var wailsConfig []byte
 
 // appVersion 은 빌드된 앱의 버전 — wails.json 의 info.productVersion (DMG 이름의 버전과 같다).
-var appVersion = func() string {
-	var c struct {
-		Info struct {
-			ProductVersion string `json:"productVersion"`
-		} `json:"info"`
-	}
-	if json.Unmarshal(wailsConfig, &c) == nil && c.Info.ProductVersion != "" {
-		return c.Info.ProductVersion
-	}
-	return "0.0.0"
-}()
+var appVersion = version.Parse(wailsConfig)
 
 const (
 	defaultReleasesAPI = "https://api.github.com/repos/suslmk-lee/sobi-master/releases?per_page=30"

@@ -1,0 +1,17 @@
+.git
+.github
+.claude
+.vscode
+.idea
+frontend/
+build/
+docs/
+scripts/
+config.json
+.env
+.env.*
+*.db
+*.db-shm
+*.db-wal
+*.log
+*.exe
