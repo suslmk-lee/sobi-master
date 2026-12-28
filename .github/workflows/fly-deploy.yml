@@ -3,19 +3,10 @@
 # (토큰 만들기: fly tokens create deploy).
 name: Fly Deploy
 on:
+  # 서버는 시작할 때 실제 DB 의 스키마를 자기 버전에 맞추므로, main 푸시가 아니라 릴리스 태그에서만 배포한다.
   push:
-    branches:
-      - main
-    paths:
-      - 'cmd/**'
-      - 'internal/**'
-      - 'go.mod'
-      - 'go.sum'
-      - 'wails.json'
-      - 'Dockerfile'
-      - '.dockerignore'
-      - 'fly.toml'
-      - '.github/workflows/fly-deploy.yml'
+    tags:
+      - 'v*'
   workflow_dispatch:
 jobs:
   deploy:

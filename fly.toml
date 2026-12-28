@@ -1,6 +1,7 @@
 # 모바일 API 서버. 비밀 값(DATABASE_URL, API_KEY)은 여기 적지 말고 `fly secrets set` 으로 넣는다.
 app = 'sobi-api'
-primary_region = 'nrt'
+# DB(Supabase)가 싱가포르에 있어 조회 왕복이 짧도록 같은 곳에 둔다.
+primary_region = 'sin'
 
 [build]
 
