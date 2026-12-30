@@ -993,6 +993,7 @@ export default function Transactions({
                       <span>{t.merchant || "-"}</span>
                       {t.autoClassified && <span className="badge bg-sky-500/10 text-sky-300">자동</span>}
                       {t.source === "manual" && <span className="badge bg-white/[0.06] text-zinc-300">수동</span>}
+                      {t.source === "card_alert" && <span className="badge bg-white/[0.06] text-zinc-300" title="휴대폰 카드 알림으로 등록된 거래">알림</span>}
                       {/* 정기결제의 한 달치로 연결된 거래(원본·직접 입력·자동 등록 모두) */}
                       {(t.subscriptionName || t.source === "subscription") && (
                         <span

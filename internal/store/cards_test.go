@@ -201,3 +201,21 @@ func TestCardPerfExcludesMarked(t *testing.T) {
 		}
 	}
 }
+
+func TestPickAlertCard(t *testing.T) {
+	open := map[int64]PaymentMethod{
+		1: {Name: "삼성카드 taptap", Issuer: "삼성카드"},
+		2: {Name: "K뱅크 K-패스", Issuer: "케이뱅크"},
+		3: {Name: "신한 A", Issuer: "신한카드"},
+		4: {Name: "신한 B", Issuer: "신한카드"},
+	}
+	for name, want := range map[string]int64{"삼성카드": 1, "케이뱅크 체크카드": 2, "신한카드": 0, "신한 A": 3, "없는카드": 0, "카드": 0, "": 0} {
+		var got int64
+		if id := pickAlertCard(name, open); id != nil {
+			got = *id
+		}
+		if got != want {
+			t.Errorf("%q → %d, 기대 %d", name, got, want)
+		}
+	}
+}

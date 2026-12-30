@@ -123,7 +123,7 @@ type Transaction struct {
 	MemberID        *int64 `json:"memberId"`
 	CategoryID      *int64 `json:"categoryId"`
 	PaymentMethodID *int64 `json:"paymentMethodId"`
-	Source          string `json:"source"` // manual | import
+	Source          string `json:"source"` // manual | import | subscription | transit | card_alert
 	// ExcludePerf: 카드 실적 계산에서 제외(세금·공과금 등 카드사가 실적에 안 넣어주는 결제).
 	// 일반 지출 집계에는 그대로 포함된다.
 	ExcludePerf bool `json:"excludePerf"`
