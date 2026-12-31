@@ -87,7 +87,41 @@ func TestCardAlerts(t *testing.T) {
 	}
 	want(done, "dismissed", 4)
 
-	want(send("k7", "unknown", "삼성카드", "해외", 0), "pending", 4)
+	// 같은 카드사 카드가 두 장: 같은 가맹점에서 쓴 카드로 정하고, 섞여 있으면 묻는다
+	var two [2]store.PaymentMethod
+	for i, name := range []string{"마바와우", "마바데이"} {
+		if two[i], err = a.SaveCard(store.PaymentMethod{Name: name, Type: "card", Issuer: "마바카드"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask := send("m1", "approve", "마바카드", "쿠팡(쿠페이)(일시불)", 7240)
+	want(ask, "pending", 4)
+	if ask.Merchant != "쿠팡(쿠페이)" {
+		t.Fatalf("가맹점에서 일시불을 떼지 못함: %q", ask.Merchant)
+	}
+	if _, err := a.ResolveCardAlert(ask.ID, "add", two[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	same := send("m2", "approve", "마바카드", "쿠팡(3개월)", 60000)
+	want(same, "posted", 6)
+	if *same.PaymentMethodID != two[0].ID || same.InstallmentMonths != 3 {
+		t.Fatalf("같은 가맹점의 카드·할부를 쓰지 않음: %+v", same)
+	}
+	other2 := send("m3", "approve", "마바카드", "주유소", 50000)
+	want(other2, "pending", 6)
+	if _, err := a.ResolveCardAlert(other2.ID, "add", two[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.AddTransaction(store.Transaction{Date: "2026-12-11", Amount: 100, Direction: "expense", Merchant: "주유소", PaymentMethodID: &two[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	mixed := send("m4", "approve", "마바카드", "주유소", 51000)
+	want(mixed, "pending", 8)
+	if _, err := a.ResolveCardAlert(mixed.ID, "dismiss", 0); err != nil {
+		t.Fatal(err)
+	}
+
+	want(send("k7", "unknown", "삼성카드", "해외", 0), "pending", 8)
 	if list, err := a.ListCardAlerts(); err != nil || len(list) != 1 {
 		t.Fatalf("확인 대기 %d건, 기대 1건 (%v)", len(list), err)
 	}

@@ -2,6 +2,8 @@ package app
 
 import (
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,7 +21,8 @@ func (a *App) AddCardAlert(in store.CardAlert) (store.CardAlert, error) {
 	if err := a.ensure(); err != nil {
 		return in, err
 	}
-	in.Card, in.Merchant = strings.TrimSpace(in.Card), strings.TrimSpace(in.Merchant)
+	in.Card = strings.TrimSpace(in.Card)
+	splitInstallment(&in)
 	if _, err := time.Parse("2006-01-02", in.Date); err != nil || in.Key == "" || in.Amount < 0 {
 		return in, fmt.Errorf("알림의 날짜나 금액이 올바르지 않습니다")
 	}
@@ -47,7 +50,7 @@ func (a *App) AddCardAlert(in store.CardAlert) (store.CardAlert, error) {
 
 // reviewCardAlert 는 결제수단을 찾아 채우고, 바로 등록하면 안 되는 이유를 돌려준다(없으면 "").
 func (a *App) reviewCardAlert(in *store.CardAlert) (string, error) {
-	pm, err := a.st.MatchAlertCard(in.Card, time.Now().Format("2006-01-02"))
+	pm, err := a.st.MatchAlertCard(in.Card, in.Merchant, time.Now().Format("2006-01-02"))
 	if err != nil {
 		return "", err
 	}
@@ -94,6 +97,21 @@ func (a *App) reviewCardAlert(in *store.CardAlert) (string, error) {
 	return "", nil
 }
 
+// 토스는 가맹점 뒤에 할부를 붙여 보낸다: "쿠팡(쿠페이)(일시불)", "가전매장(3개월)".
+var installmentSuffix = regexp.MustCompile(`\s*\((?:일시불|(?:할부\s*)?(\d{1,2})\s*개월[^()]*)\)$`)
+
+func splitInstallment(in *store.CardAlert) {
+	in.Merchant = strings.TrimSpace(in.Merchant)
+	m := installmentSuffix.FindStringSubmatch(in.Merchant)
+	if m == nil || m[0] == in.Merchant {
+		return
+	}
+	in.Merchant = strings.TrimSuffix(in.Merchant, m[0])
+	if n, _ := strconv.Atoi(m[1]); n > 1 {
+		in.InstallmentMonths = n
+	}
+}
+
 func isTransitMerchant(m string) bool {
 	for _, w := range []string{"교통", "지하철", "버스", "티머니", "캐시비", "이즐"} {
 		if strings.Contains(m, w) {
@@ -128,7 +146,7 @@ func (a *App) ListCardAlerts() ([]store.CardAlert, error) {
 }
 
 // ResolveCardAlert 는 확인 대기 알림을 처리한다.
-//   - "add": paymentMethodID 카드의 지출로 등록한다. 고른 카드는 다음 알림부터 자동으로 쓴다.
+//   - "add": paymentMethodID 카드의 지출로 등록한다. 고른 카드는 다음 알림부터 자동으로 쓴다(같은 카드사 카드가 여럿이면 같은 가맹점에서만).
 //   - "cancel": 취소된 원래 거래를 지운다(삭제 취소로 되살릴 수 있다).
 //   - "dismiss": 등록하지 않고 닫는다.
 func (a *App) ResolveCardAlert(id int64, action string, paymentMethodID int64) (store.CardAlert, error) {
@@ -142,6 +160,7 @@ func (a *App) ResolveCardAlert(id int64, action string, paymentMethodID int64) (
 	if in.Status != store.AlertPending {
 		return in, fmt.Errorf("이미 처리한 알림입니다")
 	}
+	splitInstallment(&in)
 	var t *store.Transaction
 	switch action {
 	case "add":

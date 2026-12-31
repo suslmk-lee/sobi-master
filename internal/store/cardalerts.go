@@ -168,9 +168,14 @@ func (s *Store) ResolveCardAlert(a CardAlert, t *Transaction) (CardAlert, error)
 	return a, tx.Commit()
 }
 
-// MatchAlertCard 는 알림에 적힌 카드 이름에 맞는 결제수단. 전에 사용자가 골라 준 적이 있으면 그 카드,
-// 아니면 이름이나 카드사가 맞는 사용 중인 카드가 딱 하나일 때만 돌려준다(여럿이면 nil).
-func (s *Store) MatchAlertCard(card, today string) (*int64, error) {
+// sameMerchantCards 는 카드를 정할 때 보는, 같은 가맹점 최근 거래 수.
+const sameMerchantCards = 5
+
+// MatchAlertCard 는 알림에 적힌 카드 이름에 맞는 결제수단. 정하지 못하면 nil.
+//   - 이름이나 카드사가 맞는 사용 중인 카드가 여럿이면(국민카드 두 장) 같은 가맹점에서 최근에 쓴 카드로 정한다.
+//     최근 거래에 두 카드가 섞여 있으면 정하지 않는다.
+//   - 그 밖에는 전에 사용자가 골라 준 카드, 없으면 맞는 카드 한 장.
+func (s *Store) MatchAlertCard(card, merchant, today string) (*int64, error) {
 	pms, err := s.ListPaymentMethods()
 	if err != nil {
 		return nil, err
@@ -181,6 +186,10 @@ func (s *Store) MatchAlertCard(card, today string) (*int64, error) {
 			open[p.ID] = p
 		}
 	}
+	hits := pickAlertCards(card, open)
+	if len(hits) > 1 {
+		return s.cardUsedAt(merchant, hits)
+	}
 	var learned int64
 	err = s.queryRow(`SELECT payment_method_id FROM card_alerts
 WHERE card=? AND status='posted' AND payment_method_id IS NOT NULL ORDER BY id DESC LIMIT 1`, card).Scan(&learned)
@@ -190,10 +199,37 @@ WHERE card=? AND status='posted' AND payment_method_id IS NOT NULL ORDER BY id D
 	if _, ok := open[learned]; ok {
 		return &learned, nil
 	}
-	return pickAlertCard(card, open), nil
+	if len(hits) == 1 {
+		return &hits[0], nil
+	}
+	return nil, nil
 }
 
-func pickAlertCard(card string, open map[int64]PaymentMethod) *int64 {
+// cardUsedAt 은 merchant 의 최근 거래가 모두 cards 중 한 장으로 결제됐으면 그 카드. 괄호 안은 빼고 비교한다
+// ("쿠팡(쿠페이)" 와 "쿠팡" 은 같은 가맹점).
+func (s *Store) cardUsedAt(merchant string, cards []int64) (*int64, error) {
+	ph, args := idPlaceholders(cards)
+	const name = `LOWER(REPLACE(REGEXP_REPLACE(%s, '\(.*$', ''), ' ', ''))`
+	args = append(args, merchant, merchant, sameMerchantCards)
+	var found *int64
+	mixed := false
+	err := s.scanEach(`SELECT payment_method_id FROM transactions WHERE direction='expense' AND payment_method_id IN (`+ph+`)
+	AND `+fmt.Sprintf(name, "merchant")+` = `+fmt.Sprintf(name, "?::text")+` AND `+fmt.Sprintf(name, "?::text")+` <> ''
+	ORDER BY date DESC, id DESC LIMIT ?`, args, func(sc rowScanner) error {
+		var id int64
+		err := sc.Scan(&id)
+		mixed = mixed || (found != nil && *found != id)
+		found = &id
+		return err
+	})
+	if err != nil || mixed {
+		return nil, err
+	}
+	return found, nil
+}
+
+// pickAlertCards 는 알림의 카드 이름에 맞는 카드들: 이름이 같은 것, 없으면 카드사가 같은 것, 없으면 이름이 겹치는 것.
+func pickAlertCards(card string, open map[int64]PaymentMethod) []int64 {
 	want := cardNameKey(card)
 	if want == "" {
 		return nil
@@ -212,11 +248,8 @@ func pickAlertCard(card string, open map[int64]PaymentMethod) *int64 {
 				hits = append(hits, id)
 			}
 		}
-		if len(hits) == 1 {
-			return &hits[0]
-		}
-		if len(hits) > 1 {
-			return nil
+		if len(hits) > 0 {
+			return hits
 		}
 	}
 	return nil
