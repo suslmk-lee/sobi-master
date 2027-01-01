@@ -447,7 +447,15 @@ func (p PaymentMethod) IsClosed(today string) bool {
 }
 
 func (s *Store) DeletePaymentMethod(id int64) error {
-	_, err := s.exec(`DELETE FROM payment_methods WHERE id=?`, id)
+	var wallet string
+	err := s.queryRow(`SELECT name FROM local_wallets WHERE payment_method_id=?`, id).Scan(&wallet)
+	if err == nil {
+		return fmt.Errorf("지역화폐 '%s'의 결제수단입니다. 카드 탭에서 지역화폐를 먼저 삭제하세요", wallet)
+	}
+	if err != sql.ErrNoRows {
+		return err
+	}
+	_, err = s.exec(`DELETE FROM payment_methods WHERE id=?`, id)
 	return err
 }
 

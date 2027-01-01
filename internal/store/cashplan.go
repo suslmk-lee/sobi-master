@@ -612,6 +612,7 @@ func (s *Store) BuildCashPlanWith(today time.Time, matched SubMatchFunc, loadDue
 		posts      map[int64]map[string]SubPost
 		fxPlans    []FxPlan
 		fxRates    fxRateBook
+		wallets    []LocalWallet
 		basketBook []BasketStatus
 		planned    []PlannedExpense
 		duesBook   []DuesStatus
@@ -633,6 +634,7 @@ func (s *Store) BuildCashPlanWith(today time.Time, matched SubMatchFunc, loadDue
 		func() (err error) { fxPlans, err = s.ListFxPlans(); return },
 		func() (err error) { fxRates, err = s.fxRateBook(); return },
 		func() (err error) { basketBook, err = s.BasketBook(today); return },
+		func() (err error) { wallets, err = s.ListLocalWallets(); return },
 		func() (err error) { planned, err = s.ListPlannedExpenses(today, 0); return },
 		func() error {
 			if loadDues != nil {
@@ -696,6 +698,7 @@ func (s *Store) BuildCashPlanWith(today time.Time, matched SubMatchFunc, loadDue
 		received         bool
 		flows            balanceFlows
 		fxNet, basketNet int64
+		walletNet        int64
 		earlier, later   map[int64][]cardDay
 	)
 	var phase2 []func() error
@@ -711,6 +714,7 @@ func (s *Store) BuildCashPlanWith(today time.Time, matched SubMatchFunc, loadDue
 			func() (err error) { flows, err = s.balanceFlows(asOf, today); return },
 			func() (err error) { fxNet, err = s.fxNetSpent(asOf, todayStr); return },
 			func() (err error) { basketNet, err = s.basketMainFlow(asOf, todayStr); return },
+			func() (err error) { walletNet, err = s.walletMainFlow(asOf, todayStr); return },
 		)
 	}
 	if needFrom.Before(daysFrom) {
@@ -753,6 +757,9 @@ func (s *Store) BuildCashPlanWith(today time.Time, matched SubMatchFunc, loadDue
 		// 목돈 바구니로 채운 돈은 빠졌고, 바구니에서 옮겨 온 돈은 들어왔다
 		adj -= basketNet
 		plan.BasketAdjust = -basketNet
+		// 지역화폐를 충전하느라 낸 돈도 통장에서 빠졌다
+		adj -= walletNet
+		plan.WalletAdjust = -walletNet
 		plan.BalanceAdjust = adj
 		plan.BalanceNow = bal.Amount + adj
 	}
@@ -826,14 +833,17 @@ func (s *Store) BuildCashPlanWith(today time.Time, matched SubMatchFunc, loadDue
 			})
 		}
 	}
-	// 바구니 통장으로 나가는 정기결제는 그 통장에서 나간다 — 잔액 계산(basketTxFilter)처럼 일정에서도 뺀다
-	basketPMs := map[int64]bool{}
+	// 바구니 통장·지역화폐로 나가는 정기결제는 거기서 나간다 — 잔액 계산(basketTxFilter·walletTxFilter)처럼 일정에서도 뺀다
+	otherPMs := map[int64]bool{}
+	for _, w := range wallets {
+		otherPMs[w.PaymentMethodID] = true
+	}
 	for _, b := range basketBook {
 		if b.Basket.PaymentMethodID != nil {
-			basketPMs[*b.Basket.PaymentMethodID] = true
+			otherPMs[*b.Basket.PaymentMethodID] = true
 		}
 	}
-	events = append(events, subscriptionEvents(subs, posts, pms, basketPMs, cal, today, horizon, matched)...)
+	events = append(events, subscriptionEvents(subs, posts, pms, otherPMs, cal, today, horizon, matched)...)
 	events = append(events, duesEvents(duesBook, pms, cal, today, horizon)...)
 	// 외화 매일 모으기로 앞으로 빠질 원화
 	events = append(events, fxCashEvents(fxPlans, fxRates, today, horizon)...)
@@ -952,7 +962,7 @@ SELECT COALESCE(SUM(t.amount) FILTER (WHERE t.direction='income'), 0),
        COALESCE(SUM(t.amount) FILTER (WHERE t.direction IN ('expense','transfer') AND (p.id IS NULL OR p.type IN ('cash','bank'))), 0)
 FROM transactions t
 LEFT JOIN payment_methods p ON p.id = t.payment_method_id
-WHERE t.date > ? AND t.date <= ? AND `+transitTxFilter+` AND `+basketTxFilter, asOf, todayStr).Scan(&f.income, &f.outflow)
+WHERE t.date > ? AND t.date <= ? AND `+transitTxFilter+` AND `+basketTxFilter+` AND `+walletTxFilter, asOf, todayStr).Scan(&f.income, &f.outflow)
 		},
 		// 카드값을 미리 갚으면 그날 아직 출금 전인 몫만 통장에서 나간다(이미 출금된 몫은 청구서로 빠졌다)
 		func() (err error) { f.prepaid, err = s.cardPrepaid(asOf, todayStr); return },
@@ -1010,7 +1020,7 @@ func (f balanceFlows) adjust(asOf string, today time.Time, bills []CardBill) int
 
 // subscriptionEvents 는 카드가 아닌 결제수단(없음/현금/계좌)으로 나가는 정기결제의 예정 출금.
 // 카드 정기결제는 카드 청구서에 들어가므로 따로 보여 주지 않는다.
-func subscriptionEvents(subs []Subscription, posts map[int64]map[string]SubPost, pms []PaymentMethod, basketPMs map[int64]bool,
+func subscriptionEvents(subs []Subscription, posts map[int64]map[string]SubPost, pms []PaymentMethod, otherPMs map[int64]bool,
 	cal *holiday.Calendar, today, horizon time.Time, matched SubMatchFunc) []CashEvent {
 	pmType := map[int64]string{}
 	for _, p := range pms {
@@ -1022,7 +1032,7 @@ func subscriptionEvents(subs []Subscription, posts map[int64]map[string]SubPost,
 		if !sub.Active {
 			continue
 		}
-		if sub.PaymentMethodID != nil && (pmType[*sub.PaymentMethodID] == "card" || basketPMs[*sub.PaymentMethodID]) {
+		if sub.PaymentMethodID != nil && (pmType[*sub.PaymentMethodID] == "card" || otherPMs[*sub.PaymentMethodID]) {
 			continue
 		}
 		// 지난달 결제일이 밀려 이번 달로 넘어온 경우까지 보려고 한 달 앞에서 시작한다.

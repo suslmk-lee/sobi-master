@@ -390,7 +390,7 @@ ALTER TABLE categories ADD COLUMN IF NOT EXISTS default_member_id BIGINT REFEREN
 
 // fullSchema 는 시작 시 적용하는 스키마 SQL 전체(모두 IF NOT EXISTS 라 여러 번 돌려도 같다).
 func fullSchema() string {
-	return baseSchema + prepaidSchema + duesSchema + fxSchema + transitSchema + basketSchema + basketLinkSchema + plannedSchema + cardAlertSchema +
+	return baseSchema + prepaidSchema + duesSchema + fxSchema + transitSchema + basketSchema + basketLinkSchema + plannedSchema + cardAlertSchema + walletSchema +
 		dashSchema // 뷰는 모든 표·컬럼 다음에 만든다
 }
 

@@ -286,6 +286,16 @@ CREATE TABLE fx_trades (
 	memo       TEXT NOT NULL DEFAULT '',
 	created_at TEXT
 );
+CREATE TABLE local_wallets (
+	id INTEGER PRIMARY KEY, name TEXT NOT NULL, payment_method_id INTEGER NOT NULL,
+	rate_bp INTEGER NOT NULL, holiday_rate_bp INTEGER NOT NULL, holiday_months TEXT NOT NULL,
+	monthly_limit INTEGER NOT NULL, hold_limit INTEGER NOT NULL,
+	opening_balance INTEGER NOT NULL, opening_date TEXT NOT NULL, active INTEGER NOT NULL
+);
+CREATE TABLE local_wallet_entries (
+	id INTEGER PRIMARY KEY, wallet_id INTEGER NOT NULL, date TEXT NOT NULL, kind TEXT NOT NULL,
+	amount INTEGER NOT NULL, paid INTEGER NOT NULL, memo TEXT NOT NULL
+);
 CREATE TABLE prepaid_uses (
 	id         INTEGER PRIMARY KEY,
 	pass_id    INTEGER NOT NULL,
@@ -651,6 +661,20 @@ func (s *Store) BackupToSQLite(path string) (map[string]int, error) {
 				var tid, pass, credit int64
 				e := r.Scan(&tid, &pass, &credit)
 				return []interface{}{tid, pass, credit}, e
+			}),
+		copy("local_wallets", `SELECT `+walletCols+` FROM local_wallets`,
+			`INSERT INTO local_wallets(`+walletCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+			func(r *sql.Rows) ([]interface{}, error) {
+				w, e := scanWallet(r)
+				return []interface{}{w.ID, w.Name, w.PaymentMethodID, w.RateBP, w.HolidayRateBP, w.HolidayMonths,
+					w.MonthlyLimit, w.HoldLimit, w.OpeningBalance, w.OpeningDate, boolToInt(w.Active)}, e
+			}),
+		copy("local_wallet_entries", `SELECT id, wallet_id, date, kind, amount, paid, memo FROM local_wallet_entries`,
+			`INSERT INTO local_wallet_entries(id, wallet_id, date, kind, amount, paid, memo) VALUES(?,?,?,?,?,?,?)`,
+			func(r *sql.Rows) ([]interface{}, error) {
+				var x WalletEntry
+				e := r.Scan(&x.ID, &x.WalletID, &x.Date, &x.Kind, &x.Amount, &x.Paid, &x.Memo)
+				return []interface{}{x.ID, x.WalletID, x.Date, x.Kind, x.Amount, x.Paid, x.Memo}, e
 			}),
 	)
 	if err != nil {
