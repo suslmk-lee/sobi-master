@@ -27,6 +27,7 @@ import {
   bpToInput,
 } from "../lib";
 import PrepaidSection from "../PrepaidSection";
+import LocalWalletSection from "../LocalWalletSection";
 import Bars from "../Bars";
 import CardBenefits, { bpToPct as bpToPctLabel } from "../CardBenefits";
 import PmChip, { autoColor, CHIP_PALETTE } from "../PmChip";
@@ -679,6 +680,8 @@ export default function CardsPage({ reloadRefs, refs }: { reloadRefs: () => void
           )}
         </div>
       )}
+
+      <LocalWalletSection onPmsChanged={reloadRefs} />
 
       <PrepaidSection refs={refs} />
 

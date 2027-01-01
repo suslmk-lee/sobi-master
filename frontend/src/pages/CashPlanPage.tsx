@@ -959,6 +959,7 @@ export default function CashPlanPage({ refs, goSubscriptions }: { refs: Refs; go
                 반영
                 {plan.fxAdjust !== 0 && <> (외화 {signed(plan.fxAdjust)} 포함)</>}
                 {plan.basketAdjust !== 0 && <> (바구니 {signed(plan.basketAdjust)} 포함)</>}
+                {plan.walletAdjust !== 0 && <> (지역화폐 충전 {signed(plan.walletAdjust)} 포함)</>}
               </p>
             </>
           ) : (
